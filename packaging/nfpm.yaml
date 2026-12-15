@@ -1,0 +1,54 @@
+name: lossless-scaling-linux
+arch: amd64
+platform: linux
+version: "3.2.2"
+release: "1"
+section: games
+priority: optional
+maintainer: "Oğuzhan Arslan <oguzhan.arsln3461@tutamail.com>"
+description: |
+  Native Linux Vulkan Frame Generation (LSFG 3.1) and Upscaling client.
+  Loads native SPIR-V compute shaders from your local Lossless.dll with zero-picker
+  5-second countdown, instant Ctrl+Alt+S global hotkey, preset profiles, and 9 languages.
+vendor: "Oğuzhan Arslan"
+homepage: "https://github.com/oguzhan-ozi/Lossless-Scaling-Linux"
+license: "MIT"
+
+overrides:
+  deb:
+    depends:
+      - libqt6widgets6
+      - libqt6dbus6
+      - libvulkan1
+      - libpipewire-0.3-0
+      - libevdev2
+      - libx11-6
+      - libxext6
+      - libxfixes3
+      - libxrandr2
+      - libwayland-client0
+  rpm:
+    depends:
+      - qt6-qtbase-gui
+      - vulkan-loader
+      - pipewire-libs
+      - libevdev
+      - libX11
+      - libXext
+      - libXfixes
+      - libXrandr
+      - libwayland-client
+
+contents:
+  - src: build/lossless-scaling-linux
+    dst: /usr/bin/lossless-scaling-linux
+    file_info:
+      mode: 0755
+  - src: data/lossless-scaling-linux.desktop
+    dst: /usr/share/applications/lossless-scaling-linux.desktop
+  - src: data/icons/256x256/apps/lossless-scaling-linux.png
+    dst: /usr/share/icons/hicolor/256x256/apps/lossless-scaling-linux.png
+  - src: data/icons/scalable/apps/lossless-scaling-linux.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/lossless-scaling-linux.svg
+  - src: data/io.github.oguzhan_ozi.LosslessScalingLinux.metainfo.xml
+    dst: /usr/share/metainfo/io.github.oguzhan_ozi.LosslessScalingLinux.metainfo.xml

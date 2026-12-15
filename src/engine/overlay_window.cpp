@@ -157,20 +157,25 @@ bool OverlayWindow::createSwapchainAndPipeline(const QString& syncMode, int maxF
     vkGetPhysicalDeviceSurfacePresentModesKHR(pd, m_surface, &pmCnt, pms.data());
 
     VkPresentModeKHR chosenPm = VK_PRESENT_MODE_FIFO_KHR;
+#ifdef VK_KHR_present_mode_fifo_latest_ready
+    constexpr VkPresentModeKHR kFifoLatestReady = VK_PRESENT_MODE_FIFO_LATEST_READY_KHR;
+#else
+    constexpr VkPresentModeKHR kFifoLatestReady = static_cast<VkPresentModeKHR>(1000361000);
+#endif
     auto hasPm = [&](VkPresentModeKHR m) {
         return std::find(pms.begin(), pms.end(), m) != pms.end();
     };
     if (syncMode.startsWith("Off")) {
         if (hasPm(VK_PRESENT_MODE_IMMEDIATE_KHR)) chosenPm = VK_PRESENT_MODE_IMMEDIATE_KHR;
         else if (hasPm(VK_PRESENT_MODE_MAILBOX_KHR)) chosenPm = VK_PRESENT_MODE_MAILBOX_KHR;
-        else if (hasPm(VK_PRESENT_MODE_FIFO_LATEST_READY_KHR)) chosenPm = VK_PRESENT_MODE_FIFO_LATEST_READY_KHR;
+        else if (hasPm(kFifoLatestReady)) chosenPm = kFifoLatestReady;
     } else if (syncMode == "Default") {
         // NVIDIA Xlib does not expose MAILBOX; IMMEDIATE runs lock-free on the Wayland compositor without tearing
         if (hasPm(VK_PRESENT_MODE_MAILBOX_KHR)) chosenPm = VK_PRESENT_MODE_MAILBOX_KHR;
         else if (hasPm(VK_PRESENT_MODE_IMMEDIATE_KHR)) chosenPm = VK_PRESENT_MODE_IMMEDIATE_KHR;
-        else if (hasPm(VK_PRESENT_MODE_FIFO_LATEST_READY_KHR)) chosenPm = VK_PRESENT_MODE_FIFO_LATEST_READY_KHR;
+        else if (hasPm(kFifoLatestReady)) chosenPm = kFifoLatestReady;
     } else if (syncMode == "Vsync") {
-        if (hasPm(VK_PRESENT_MODE_FIFO_LATEST_READY_KHR)) chosenPm = VK_PRESENT_MODE_FIFO_LATEST_READY_KHR;
+        if (hasPm(kFifoLatestReady)) chosenPm = kFifoLatestReady;
     }
 
     uint32_t imgCnt = std::max(caps.minImageCount, std::max(3u, static_cast<uint32_t>(std::clamp(maxFrameLatency + 2, 3, 4))));
