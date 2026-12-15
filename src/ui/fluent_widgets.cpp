@@ -99,7 +99,7 @@ QIcon cropIcon(const QColor& color) {
 }
 
 QIcon appIcon() {
-    QIcon embedded(":/resources/icon32.png");
+    QIcon embedded(":/assets/app_icon.png");
     if (!embedded.isNull()) return embedded;
     return QIcon(makePixmap(32, [&](QPainter& p, qreal s) {
         p.setBrush(QColor("#FFB900"));

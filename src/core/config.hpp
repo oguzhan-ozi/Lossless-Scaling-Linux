@@ -70,7 +70,7 @@ struct AppConfig {
     QString theme = "Dark";          // "Dark", "Light", "System"
     bool allowFp16 = true;
     bool minimizeToTray = false;
-    bool closeToTray = false;
+    bool closeToTray = true;
     bool startAtStartup = false;
     bool startMinimized = false;
     bool presetsSeeded = false;

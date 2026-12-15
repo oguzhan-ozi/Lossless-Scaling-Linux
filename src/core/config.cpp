@@ -161,7 +161,7 @@ AppConfig ConfigManager::load() {
             cfg.theme = o.value("theme").toString("Dark");
             cfg.allowFp16 = o.value("allowFp16").toBool(true);
             cfg.minimizeToTray = o.value("minimizeToTray").toBool(false);
-            cfg.closeToTray = o.value("closeToTray").toBool(false);
+            cfg.closeToTray = o.value("closeToTray").toBool(true);
             cfg.startAtStartup = o.value("startAtStartup").toBool(false);
             cfg.startMinimized = o.value("startMinimized").toBool(false);
             cfg.presetsSeeded = o.value("presetsSeeded").toBool(false);
