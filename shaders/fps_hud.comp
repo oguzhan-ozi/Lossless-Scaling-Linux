@@ -1,0 +1,104 @@
+#version 450
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0, rgba8) uniform image2D uTarget;
+
+// Draw top-left "CAP / OUT" FPS counter using compact 5x7 font packed in push constants
+layout(push_constant) uniform Push {
+    int capturedFps;
+    int outputFps;
+    int scale;      // pixel scale (2 or 3)
+    int pad;
+} pc;
+
+// 5x7 font bitmaps (5 cols wide, 7 rows tall -> 35 bits packed as uint[2] or 7 rows * 5 bits)
+// Digits 0..9, '/' (10), ' ' (11)
+const uint FONT[12] = uint[12](
+    // 0: 01110 10001 10011 10101 11001 10001 01110
+    (0x0Eu) | (0x11u << 5) | (0x13u << 10) | (0x15u << 15) | (0x19u << 20) | (0x11u << 25) | (0x0Eu << 30),
+    // 1: 00100 01100 00100 00100 00100 00100 01110
+    (0x04u) | (0x0Cu << 5) | (0x04u << 10) | (0x04u << 15) | (0x04u << 20) | (0x04u << 25) | (0x0Eu << 30),
+    // 2: 01110 10001 00001 00110 01000 10000 11111
+    (0x0Eu) | (0x11u << 5) | (0x01u << 10) | (0x06u << 15) | (0x08u << 20) | (0x10u << 25) | (0x1Fu << 30),
+    // 3: 11111 00010 00100 00110 00001 10001 01110
+    (0x1Fu) | (0x02u << 5) | (0x04u << 10) | (0x06u << 15) | (0x01u << 20) | (0x11u << 25) | (0x0Eu << 30),
+    // 4: 00010 00110 01010 10010 11111 00010 00010
+    (0x02u) | (0x06u << 5) | (0x0Au << 10) | (0x12u << 15) | (0x1Fu << 20) | (0x02u << 25) | (0x02u << 30),
+    // 5: 11111 10000 11110 00001 00001 10001 01110
+    (0x1Fu) | (0x10u << 5) | (0x1Eu << 10) | (0x01u << 15) | (0x01u << 20) | (0x11u << 25) | (0x0Eu << 30),
+    // 6: 00110 01000 10000 11110 10001 10001 01110
+    (0x06u) | (0x08u << 5) | (0x10u << 10) | (0x1Eu << 15) | (0x11u << 20) | (0x11u << 25) | (0x0Eu << 30),
+    // 7: 11111 00001 00010 00100 01000 01000 01000
+    (0x1Fu) | (0x01u << 5) | (0x02u << 10) | (0x04u << 15) | (0x08u << 20) | (0x08u << 25) | (0x08u << 30),
+    // 8: 01110 10001 10001 01110 10001 10001 01110
+    (0x0Eu) | (0x11u << 5) | (0x11u << 10) | (0x0Eu << 15) | (0x11u << 20) | (0x11u << 25) | (0x0Eu << 30),
+    // 9: 01110 10001 10001 01111 00001 00010 01100
+    (0x0Eu) | (0x11u << 5) | (0x11u << 10) | (0x0Fu << 15) | (0x01u << 20) | (0x02u << 25) | (0x0Cu << 30),
+    // /: 00001 00010 00010 00100 01000 01000 10000
+    (0x01u) | (0x02u << 5) | (0x02u << 10) | (0x04u << 15) | (0x08u << 20) | (0x08u << 25) | (0x10u << 30),
+    // space
+    0u
+);
+
+// Row 6 uses bits 30..34, which would overflow 32-bit uint by 3 bits, so store row 6 in top bits of a helper:
+bool sampleGlyph(int g, int gx, int gy) {
+    if (g < 0 || g >= 11 || gx < 0 || gx >= 5 || gy < 0 || gy >= 7) return false;
+    if (gy < 6) {
+        uint bits = FONT[g];
+        uint row = (bits >> (gy * 5)) & 0x1Fu;
+        return ((row >> (4 - gx)) & 1u) != 0u;
+    }
+    // Row 6 (bottom row) per glyph:
+    const uint ROW6[11] = uint[11](0x0Eu, 0x0Eu, 0x1Fu, 0x0Eu, 0x02u, 0x0Eu, 0x0Eu, 0x08u, 0x0Eu, 0x0Cu, 0x10u);
+    return ((ROW6[g] >> (4 - gx)) & 1u) != 0u;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    int s = max(pc.scale, 2);
+
+    // Format string "XXX/YYY" up to 9 chars
+    int chars[9];
+    int len = 0;
+
+    int a = clamp(pc.capturedFps, 0, 999);
+    if (a >= 100) chars[len++] = (a / 100) % 10;
+    if (a >= 10)  chars[len++] = (a / 10) % 10;
+    chars[len++] = a % 10;
+    chars[len++] = 10; // '/'
+    int b = clamp(pc.outputFps, 0, 999);
+    if (b >= 100) chars[len++] = (b / 100) % 10;
+    if (b >= 10)  chars[len++] = (b / 10) % 10;
+    chars[len++] = b % 10;
+
+    int padX = 10, padY = 8;
+    int boxW = len * 6 * s + 12;
+    int boxH = 7 * s + 12;
+    if (gid.x >= boxW + padX || gid.y >= boxH + padY) return;
+    if (gid.x < padX || gid.y < padY) return;
+
+    ivec2 imgSz = imageSize(uTarget);
+    if (gid.x >= imgSz.x || gid.y >= imgSz.y) return;
+
+    int lx = gid.x - padX - 6;
+    int ly = gid.y - padY - 6;
+
+    bool hit = false;
+    if (lx >= 0 && ly >= 0 && ly < 7 * s) {
+        int charIdx = lx / (6 * s);
+        int cx = (lx % (6 * s)) / s;
+        int cy = ly / s;
+        if (charIdx < len && cx < 5) {
+            hit = sampleGlyph(chars[charIdx], cx, cy);
+        }
+    }
+
+    vec4 cur = imageLoad(uTarget, gid);
+    if (hit) {
+        // Light gray matching config.ini color = 0xD3D3D3
+        imageStore(uTarget, gid, vec4(0.83, 0.83, 0.83, 1.0));
+    } else {
+        // Subtle dark semi-transparent pill backing
+        imageStore(uTarget, gid, vec4(cur.rgb * 0.35, 1.0));
+    }
+}

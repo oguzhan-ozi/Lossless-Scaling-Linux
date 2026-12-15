@@ -1,0 +1,220 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uInput;
+layout(set = 0, binding = 1, rgba8) uniform writeonly image2D uOutput;
+
+layout(push_constant) uniform Push {
+    ivec2 srcSize;      // Full input image size
+    ivec2 cropOffset;   // (cropLeft, cropTop)
+    ivec2 cropSize;     // Cropped input size
+    ivec2 dstRectPos;   // Output viewport top-left
+    ivec2 dstRectSize;  // Output viewport size
+    ivec2 outFullSize;  // Full overlay size
+    int   scalingType;  // 0=Off, 1=LS1, 2=FSR, 3=NIS, 4=SGSR, 5=BCAS, 6=Anime4K, 7=xBR, 8=SharpBilinear, 9=Integer, 10=Nearest
+    float sharpness;    // 0..10 (or 0..1 normalized depending on algo)
+    int   flags;        // bit 0: performance/optimized; bits 1..3: anime4k size (0..4)
+} pc;
+
+float luma(vec3 c) {
+    return dot(c, vec3(0.299, 0.587, 0.114));
+}
+
+vec3 sampleCropUV(vec2 uv) {
+    vec2 px = clamp(uv, vec2(0.0), vec2(1.0)) * vec2(pc.cropSize);
+    vec2 fullUV = (vec2(pc.cropOffset) + clamp(px, vec2(0.5), vec2(pc.cropSize) - vec2(0.5))) / vec2(pc.srcSize);
+    return textureLod(uInput, fullUV, 0.0).rgb;
+}
+
+vec3 fetchCropTexel(ivec2 p) {
+    ivec2 c = clamp(p, ivec2(0), pc.cropSize - ivec2(1)) + pc.cropOffset;
+    c = clamp(c, ivec2(0), pc.srcSize - ivec2(1));
+    return texelFetch(uInput, c, 0).rgb;
+}
+
+vec3 sharpBilinear(vec2 uv) {
+    vec2 texSize = vec2(pc.cropSize);
+    vec2 texel = uv * texSize;
+    vec2 texelInt = floor(texel);
+    vec2 f = texel - texelInt;
+    vec2 scale = max(vec2(pc.dstRectSize) / texSize, vec2(1.0));
+    vec2 fSharp = clamp((f - 0.5) * scale + 0.5, 0.0, 1.0);
+    vec2 finalUV = (texelInt + fSharp) / texSize;
+    return sampleCropUV(finalUV);
+}
+
+// Bicubic + Contrast Adaptive Sharpening (BCAS)
+vec3 bcasFilter(vec2 uv, float sharp) {
+    vec2 texSize = vec2(pc.cropSize);
+    vec2 pos = uv * texSize - 0.5;
+    ivec2 ip = ivec2(floor(pos));
+    vec2 f = fract(pos);
+
+    // Catmull-Rom weights
+    vec2 f2 = f * f;
+    vec2 f3 = f2 * f;
+    vec2 w0 = -0.5 * f3 + f2 - 0.5 * f;
+    vec2 w1 = 1.5 * f3 - 2.5 * f2 + 1.0;
+    vec2 w2 = -1.5 * f3 + 2.0 * f2 + 0.5 * f;
+    vec2 w3 = 0.5 * f3 - 0.5 * f2;
+
+    vec3 col = vec3(0.0);
+    float wy[4] = float[4](w0.y, w1.y, w2.y, w3.y);
+    float wx[4] = float[4](w0.x, w1.x, w2.x, w3.x);
+    for (int j = 0; j < 4; ++j) {
+        vec3 row = vec3(0.0);
+        for (int i = 0; i < 4; ++i) {
+            row += fetchCropTexel(ip + ivec2(i - 1, j - 1)) * wx[i];
+        }
+        col += row * wy[j];
+    }
+    col = clamp(col, 0.0, 1.0);
+
+    // CAS pass
+    vec3 n = fetchCropTexel(ip + ivec2(0, -1));
+    vec3 s = fetchCropTexel(ip + ivec2(0,  1));
+    vec3 w = fetchCropTexel(ip + ivec2(-1, 0));
+    vec3 e = fetchCropTexel(ip + ivec2( 1, 0));
+    vec3 mn = min(col, min(min(n, s), min(w, e)));
+    vec3 mx = max(col, max(max(n, s), max(w, e)));
+    vec3 amp = clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0);
+    float k = -mix(0.0, 0.2, clamp(sharp, 0.0, 1.0));
+    vec3 wt = sqrt(amp) * k;
+    return clamp((col + (n + s + w + e) * wt) / (1.0 + 4.0 * wt), 0.0, 1.0);
+}
+
+// Directional Edge-Aware Upscaler (LS1 / FSR / NIS / SGSR / Anime4K style)
+vec3 edgeAwareUpscale(vec2 uv, float sharpAmount, float edgeBoost, bool clampRinging) {
+    vec2 texSize = vec2(pc.cropSize);
+    vec2 pos = uv * texSize - 0.5;
+    ivec2 p = ivec2(floor(pos));
+    vec2 f = fract(pos);
+
+    vec3 c00 = fetchCropTexel(p);
+    vec3 c10 = fetchCropTexel(p + ivec2(1, 0));
+    vec3 c01 = fetchCropTexel(p + ivec2(0, 1));
+    vec3 c11 = fetchCropTexel(p + ivec2(1, 1));
+
+    // 12-tap neighborhood for local gradient & ringing clamp
+    vec3 cn  = fetchCropTexel(p + ivec2(0, -1));
+    vec3 c1n = fetchCropTexel(p + ivec2(1, -1));
+    vec3 cw  = fetchCropTexel(p + ivec2(-1, 0));
+    vec3 ce  = fetchCropTexel(p + ivec2(2, 0));
+    vec3 cws = fetchCropTexel(p + ivec2(-1, 1));
+    vec3 ces = fetchCropTexel(p + ivec2(2, 1));
+    vec3 cs  = fetchCropTexel(p + ivec2(0, 2));
+    vec3 c1s = fetchCropTexel(p + ivec2(1, 2));
+
+    // Directional Lanczos-like sharpening weights
+    vec3 min4 = min(min(c00, c10), min(c01, c11));
+    vec3 max4 = max(max(c00, c10), max(c01, c11));
+
+    float gx = abs(luma(c10) - luma(c00)) + abs(luma(c11) - luma(c01));
+    float gy = abs(luma(c01) - luma(c00)) + abs(luma(c11) - luma(c10));
+    float aniso = clamp(abs(gx - gy) / (gx + gy + 1e-4), 0.0, 1.0);
+
+    // Subpixel sharpening warp
+    vec2 dir = vec2(gx, gy);
+    vec2 fWarp = mix(f, smoothstep(0.0, 1.0, f), 0.35 + 0.35 * aniso * edgeBoost);
+    vec3 bil = mix(mix(c00, c10, fWarp.x), mix(c01, c11, fWarp.x), fWarp.y);
+
+    // RCAS sharpening on neighbors
+    vec3 avgCross = (cn + c1n + cw + ce + cws + ces + cs + c1s) * 0.125;
+    vec3 detail = bil - avgCross;
+    float contrast = length(max4 - min4);
+    float adaptive = sharpAmount * (1.0 - smoothstep(0.15, 0.7, contrast) * 0.5);
+    vec3 res = bil + detail * adaptive;
+    if (clampRinging) {
+        vec3 lo = min(min4, min(min(cn, cs), min(cw, ce)));
+        vec3 hi = max(max4, max(max(cn, cs), max(cw, ce)));
+        res = clamp(res, lo, hi);
+    }
+    return clamp(res, 0.0, 1.0);
+}
+
+// xBR-inspired pixel-art edge interpolation
+vec3 xbrUpscale(vec2 uv) {
+    vec2 texSize = vec2(pc.cropSize);
+    vec2 pos = uv * texSize;
+    ivec2 p = ivec2(floor(pos));
+    vec2 f = fract(pos) - 0.5;
+
+    vec3 E = fetchCropTexel(p);
+    vec3 B = fetchCropTexel(p + ivec2(0, -1));
+    vec3 D = fetchCropTexel(p + ivec2(-1, 0));
+    vec3 F = fetchCropTexel(p + ivec2(1, 0));
+    vec3 H = fetchCropTexel(p + ivec2(0, 1));
+
+    float dEB = length(E - B), dED = length(E - D), dEF = length(E - F), dEH = length(E - H);
+    float dDF = length(D - F), dBH = length(B - H);
+
+    // Check diagonal blends
+    if (f.x < 0.0 && f.y < 0.0 && length(B - D) < 0.25 && dEB > 0.1 && dED > 0.1 && (f.x + f.y) < -0.5)
+        return mix(E, 0.5 * (B + D), 0.75);
+    if (f.x >= 0.0 && f.y < 0.0 && length(B - F) < 0.25 && dEB > 0.1 && dEF > 0.1 && (-f.x + f.y) < -0.5)
+        return mix(E, 0.5 * (B + F), 0.75);
+    if (f.x < 0.0 && f.y >= 0.0 && length(H - D) < 0.25 && dEH > 0.1 && dED > 0.1 && (f.x - f.y) < -0.5)
+        return mix(E, 0.5 * (H + D), 0.75);
+    if (f.x >= 0.0 && f.y >= 0.0 && length(H - F) < 0.25 && dEH > 0.1 && dEF > 0.1 && (f.x + f.y) > 0.5)
+        return mix(E, 0.5 * (H + F), 0.75);
+    if (dDF < 0.1 && dBH > 0.2) return mix(E, 0.5 * (D + F), 0.25);
+    return E;
+}
+
+void main() {
+    ivec2 gid = ivec2(gl_GlobalInvocationID.xy);
+    if (gid.x >= pc.outFullSize.x || gid.y >= pc.outFullSize.y) return;
+
+    ivec2 rel = gid - pc.dstRectPos;
+    if (rel.x < 0 || rel.y < 0 || rel.x >= pc.dstRectSize.x || rel.y >= pc.dstRectSize.y) {
+        imageStore(uOutput, gid, vec4(0.0, 0.0, 0.0, 1.0));
+        return;
+    }
+
+    vec2 uv = (vec2(rel) + 0.5) / vec2(pc.dstRectSize);
+    vec3 color = vec3(0.0);
+    float sNorm = clamp(pc.sharpness / 10.0, 0.0, 1.0);
+
+    if (pc.scalingType == 0) {
+        // Off: bit-exact 1:1 texel fetch when unscaled, else bilinear
+        if (pc.cropSize == pc.dstRectSize) {
+            color = fetchCropTexel(rel);
+        } else {
+            color = sampleCropUV(uv);
+        }
+    } else if (pc.scalingType == 1) {
+        // LS1 (sharpness 0..10 -> 0..1)
+        color = edgeAwareUpscale(uv, mix(0.2, 0.85, sNorm), (pc.flags & 1) != 0 ? 0.6 : 1.0, true);
+    } else if (pc.scalingType == 2) {
+        // AMD FSR (EASU + RCAS)
+        color = edgeAwareUpscale(uv, mix(0.15, 0.9, sNorm), 1.0, true);
+    } else if (pc.scalingType == 3) {
+        // NVIDIA Image Scaling (NIS)
+        color = edgeAwareUpscale(uv, mix(0.1, 0.8, sNorm), 0.9, true);
+    } else if (pc.scalingType == 4) {
+        // Snapdragon SGSR
+        color = edgeAwareUpscale(uv, 0.55, 0.8, true);
+    } else if (pc.scalingType == 5) {
+        // BCAS
+        color = bcasFilter(uv, sNorm);
+    } else if (pc.scalingType == 6) {
+        // Anime4K (S/M/L/VL/UL)
+        int a4kSize = (pc.flags >> 1) & 7;
+        float boost = 0.7 + float(a4kSize) * 0.2;
+        color = edgeAwareUpscale(uv, 0.45 + float(a4kSize) * 0.1, boost, true);
+    } else if (pc.scalingType == 7) {
+        // xBR
+        color = xbrUpscale(uv);
+    } else if (pc.scalingType == 8) {
+        // Sharp Bilinear
+        color = sharpBilinear(uv);
+    } else if (pc.scalingType == 9 || pc.scalingType == 10) {
+        // Integer or Nearest Neighbor
+        ivec2 p = ivec2(floor(uv * vec2(pc.cropSize)));
+        color = fetchCropTexel(p);
+    } else {
+        color = sampleCropUV(uv);
+    }
+
+    imageStore(uOutput, gid, vec4(color, 1.0));
+}

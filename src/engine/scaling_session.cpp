@@ -1,0 +1,699 @@
+#include "engine/scaling_session.hpp"
+
+#include "capture/display_info.hpp"
+#include "capture/mutter_screencast.hpp"
+#include "capture/portal_screencast.hpp"
+#include "capture/x11_capture.hpp"
+
+#include <sys/prctl.h>
+#include <pthread.h>
+#include <sched.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstring>
+#include <thread>
+
+namespace {
+
+template <typename ClockT>
+void waitUntilPrecise(typename ClockT::time_point deadline, const std::atomic<bool>& running) {
+    constexpr auto kSpinMargin = std::chrono::microseconds(350);
+    while (running.load()) {
+        const auto now = ClockT::now();
+        if (now >= deadline) break;
+        const auto rem = deadline - now;
+        if (rem > kSpinMargin) {
+            // PR_SET_TIMERSLACK=1 gives ~50-100us Linux nanosleep precision without burning 100% CPU
+            std::this_thread::sleep_for(rem - kSpinMargin);
+        } else {
+            std::this_thread::yield();
+        }
+    }
+}
+
+} // namespace
+
+namespace ls {
+
+ScalingSession::ScalingSession(QObject* parent) : QObject(parent) {}
+
+ScalingSession::~ScalingSession() {
+    stop();
+}
+
+bool ScalingSession::start(const AppConfig& cfg, const Profile& profile, std::string* errOut) {
+    stop();
+    m_appCfg = cfg;
+    m_profile = profile;
+
+    const bool useFg = (profile.fgType != "Off");
+    if (useFg) {
+        m_dll = DllLoader::loadFromFile(cfg.dllPath.toStdString());
+        if (!m_dll.valid) {
+            if (errOut) *errOut = m_dll.error.empty() ? "Invalid Lossless.dll" : m_dll.error;
+            return false;
+        }
+    }
+
+    // Start capture (active window zero-picker on Mutter, with fallbacks)
+    const bool includeCursor = !profile.hideCursor && profile.scaleCursor;
+    const std::string monConn = profile.outputDisplay.toStdString();
+
+    if (profile.captureApi == "Portal") {
+        m_capture = std::make_unique<PortalScreenCast>();
+    } else if (profile.captureApi == "X11") {
+        m_capture = std::make_unique<X11Capture>();
+    } else {
+        m_capture = std::make_unique<MutterScreenCast>();
+    }
+
+    std::string capErr;
+    if (!m_capture->start(true, monConn, includeCursor, profile.queueTarget, &capErr)) {
+        // Fallback chain: Mutter -> X11
+        if (profile.captureApi != "X11") {
+            m_capture = std::make_unique<X11Capture>();
+            std::string x11Err;
+            if (!m_capture->start(true, monConn, includeCursor, profile.queueTarget, &x11Err)) {
+                if (errOut) *errOut = capErr + " | X11 fallback: " + x11Err;
+                m_capture.reset();
+                return false;
+            }
+        } else {
+            if (errOut) *errOut = capErr;
+            m_capture.reset();
+            return false;
+        }
+    }
+
+    m_running.store(true);
+    m_thread = std::thread(&ScalingSession::renderLoop, this);
+    return true;
+}
+
+void ScalingSession::stop() {
+    m_running.store(false);
+    if (m_thread.joinable()) {
+        m_thread.join();
+    }
+    m_cursor.restore();
+    m_overlay.shutdown();
+    m_scaler.shutdown();
+    m_lsfg3.shutdown();
+    m_vk.shutdown();
+    if (m_capture) {
+        m_capture->stop();
+        m_capture.reset();
+    }
+}
+
+void ScalingSession::renderLoop() {
+    using Clock = std::chrono::steady_clock;
+    // Minimize Linux kernel nanosleep timer slack on this render thread
+    ::prctl(PR_SET_TIMERSLACK, 1, 0, 0, 0);
+    // Best-effort real-time priority so compositor/browser load can't preempt frame pacing.
+    // Succeeds only with CAP_SYS_NICE or an RLIMIT_RTPRIO grant; otherwise stays SCHED_OTHER silently.
+    {
+        sched_param sp{};
+        sp.sched_priority = 10;
+        m_rtPriority = (pthread_setschedparam(pthread_self(), SCHED_RR, &sp) == 0);
+    }
+
+    // Wait up to 3s for first frame from PipeWire/X11
+    CapturedFrame frame;
+    uint64_t lastSeq = 0;
+    auto waitStart = Clock::now();
+    while (m_running.load() && !m_capture->acquireLatestFrame(frame, lastSeq)) {
+        if (Clock::now() - waitStart > std::chrono::seconds(3)) {
+            m_running.store(false);
+            emit sessionStopped("Timed out waiting for captured window frames");
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    if (!m_running.load()) return;
+
+    const DisplayMonitor mon = DisplayInfo::pickTargetMonitor(m_profile.outputDisplay.toStdString());
+    std::string err;
+    if (!m_vk.init(m_profile.preferredGpu.toStdString(), m_appCfg.allowFp16, true, &err)) {
+        m_running.store(false);
+        emit sessionStopped(QString::fromStdString("Vulkan init failed: " + err));
+        return;
+    }
+
+    if (!m_overlay.init(m_vk, mon.x11X, mon.x11Y, static_cast<uint32_t>(mon.x11Width),
+                        static_cast<uint32_t>(mon.x11Height), m_profile.syncMode,
+                        m_profile.maxFrameLatency, &err)) {
+        m_running.store(false);
+        emit sessionStopped(QString::fromStdString("Overlay init failed: " + err));
+        return;
+    }
+
+    uint32_t curW = frame.width;
+    uint32_t curH = frame.height;
+    bool curBgr = frame.isBgr;
+    const bool useFg = (m_profile.fgType != "Off");
+
+    auto rawFmtFor = [](bool bgr) {
+        return bgr ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
+    };
+
+    // Direct Vulkan staging ring (7 x >=16MB slots -> PipeWire writes straight into GPU staging memory!)
+    // 1 active + 2 FIFO queued + 1 in-flight GPU + 1 latest + 2 free = zero contention!
+    constexpr uint32_t kDirectSlots = 7;
+    const size_t directSlotBytes = std::max<size_t>(frame.rgba.size(), 16u * 1024u * 1024u);
+    std::array<VulkanBuffer, kDirectSlots> directBufs{};
+    std::array<DirectWriteSlot, kDirectSlots> directSlots{};
+    auto destroyAllDirect = [&]() {
+        if (m_capture) m_capture->setDirectRing(nullptr, 0);
+        for (auto& b : directBufs) m_vk.destroyBuffer(b);
+    };
+    for (uint32_t s = 0; s < kDirectSlots; ++s) {
+        if (!m_vk.createBuffer(directSlotBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                               VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                               directBufs[s], true)) {
+            destroyAllDirect();
+            m_running.store(false);
+            emit sessionStopped("Failed to allocate direct Vulkan staging ring");
+            return;
+        }
+        directSlots[s].mapped = directBufs[s].mapped;
+        directSlots[s].capacity = directBufs[s].size;
+    }
+
+    // Fallback staging buffer only needed if a frame exceeds 16MB or capture backend doesn't support direct slots
+    VulkanBuffer fallbackStaging;
+    auto ensureFallbackStaging = [&](size_t neededBytes) -> bool {
+        if (fallbackStaging.size >= neededBytes && fallbackStaging.mapped != nullptr) return true;
+        m_vk.destroyBuffer(fallbackStaging);
+        return m_vk.createBuffer(
+            neededBytes, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            fallbackStaging, true);
+    };
+    if (!ensureFallbackStaging(frame.rgba.size())) {
+        destroyAllDirect();
+        m_running.store(false);
+        emit sessionStopped("Failed to allocate Vulkan staging buffer");
+        return;
+    }
+
+    VulkanImage rawInputImg;
+    if (!m_vk.createImage(curW, curH, rawFmtFor(curBgr),
+                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, rawInputImg)) {
+        destroyAllDirect();
+        m_vk.destroyBuffer(fallbackStaging);
+        m_running.store(false);
+        emit sessionStopped("Failed to create raw input texture");
+        return;
+    }
+
+    struct FrameView {
+        const uint8_t* ptr = nullptr;
+        size_t byteSize = 0;
+        uint32_t width = 0;
+        uint32_t height = 0;
+        bool isBgr = false;
+        int directSlot = -1;
+        int64_t timestampNs = 0;
+        uint64_t contentHash = 0;
+    };
+
+    auto cmdUploadView = [&](VkCommandBuffer cmd, const FrameView& fv) {
+        VkBuffer srcBuf = VK_NULL_HANDLE;
+        if (fv.directSlot >= 0 && fv.directSlot < static_cast<int>(kDirectSlots)) {
+            srcBuf = directBufs[fv.directSlot].buffer;
+        } else {
+            ensureFallbackStaging(fv.byteSize);
+            std::memcpy(fallbackStaging.mapped, fv.ptr, fv.byteSize);
+            srcBuf = fallbackStaging.buffer;
+        }
+        VulkanContext::cmdTransitionImage(cmd, rawInputImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                          VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                          0, VK_ACCESS_TRANSFER_WRITE_BIT);
+        VkBufferImageCopy region{};
+        region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        region.imageExtent = {rawInputImg.width, rawInputImg.height, 1};
+        vkCmdCopyBufferToImage(cmd, srcBuf, rawInputImg.image,
+                               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+        VulkanContext::cmdTransitionImage(cmd, rawInputImg, VK_IMAGE_LAYOUT_GENERAL,
+                                          VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                          VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+    };
+
+    FrameView activeView{frame.rgba.data(), frame.rgba.size(), frame.width, frame.height,
+                         frame.isBgr, -1, frame.timestampNs, frame.contentHash};
+    std::array<FrameView, 2> queuedViews{};
+    std::array<CapturedFrame, 2> queuedFrames{};
+    int queueCount = 0;
+
+    if (useFg) {
+        Lsfg3Config lcfg;
+        lcfg.width = curW;
+        lcfg.height = curH;
+        lcfg.cropLeft = static_cast<uint32_t>(std::max(0, m_profile.cropLeft));
+        lcfg.cropTop = static_cast<uint32_t>(std::max(0, m_profile.cropTop));
+        lcfg.flowScale = static_cast<float>(m_profile.fgFlowScale);
+        lcfg.performanceMode = m_profile.fgPerformance;
+        lcfg.hdrSupport = m_profile.hdrSupport;
+        if (!m_lsfg3.init(m_vk, m_dll, lcfg, &err)) {
+            destroyAllDirect();
+            m_vk.destroyBuffer(fallbackStaging);
+            m_vk.destroyImage(rawInputImg);
+            m_running.store(false);
+            emit sessionStopped(QString::fromStdString("LSFG3 init failed: " + err));
+            return;
+        }
+        for (int p = 0; p < 2; ++p) {
+            VkCommandBuffer cmd = m_vk.beginSingleTimeCommands();
+            if (p == 0) cmdUploadView(cmd, activeView);
+            m_lsfg3.pushFrame(cmd, rawInputImg.view);
+            m_vk.endSingleTimeCommands(cmd);
+        }
+    } else {
+        VkCommandBuffer cmd = m_vk.beginSingleTimeCommands();
+        cmdUploadView(cmd, activeView);
+        m_vk.endSingleTimeCommands(cmd);
+    }
+
+    if (!m_scaler.init(m_vk, static_cast<uint32_t>(mon.width), static_cast<uint32_t>(mon.height), m_profile, &err)) {
+        destroyAllDirect();
+        m_vk.destroyBuffer(fallbackStaging);
+        m_vk.destroyImage(rawInputImg);
+        m_running.store(false);
+        emit sessionStopped(QString::fromStdString("Scaler init failed: " + err));
+        return;
+    }
+
+    m_capture->setDirectRing(directSlots.data(), kDirectSlots);
+
+    m_cursor.apply(m_profile.hideCursor, m_profile.clipCursor, mon.x11X, mon.x11Y, mon.x11Width, mon.x11Height);
+
+    emit statusUpdated(QString("Resolution: %1x%2 -> %3x%4 (%5)")
+                           .arg(curW).arg(curH).arg(mon.width).arg(mon.height)
+                           .arg(QString::fromStdString(m_vk.deviceName())));
+
+    // Trimmed-mean tracker over last 8 capture intervals (insertion sort -> zero GCC -Warray-bounds)
+    std::array<double, 8> dtHist{};
+    dtHist.fill(1.0 / 60.0);
+    size_t dtHistIdx = 0;
+    size_t dtHistCnt = 0;
+    double avgCapDt = 1.0 / 60.0;
+
+    auto recordCapInterval = [&](double dt) {
+        if (dt <= 0.004 || dt >= 0.15) return;
+        dtHist[dtHistIdx] = dt;
+        dtHistIdx = (dtHistIdx + 1) % dtHist.size();
+        dtHistCnt = std::min(dtHistCnt + 1, dtHist.size());
+        const size_t n = std::clamp<size_t>(dtHistCnt, 1, dtHist.size());
+        std::array<double, 8> sorted = dtHist;
+        for (size_t i = 1; i < n; ++i) {
+            const double key = sorted[i];
+            size_t j = i;
+            while (j > 0 && sorted[j - 1] > key) {
+                sorted[j] = sorted[j - 1];
+                --j;
+            }
+            sorted[j] = key;
+        }
+        double rawAvgDt = avgCapDt;
+        if (n >= 4) {
+            double sum = 0.0;
+            for (size_t i = 1; i + 1 < n; ++i) sum += sorted[i];
+            rawAvgDt = std::clamp(sum / static_cast<double>(n - 2), 1.0 / 240.0, 1.0 / 8.0);
+        } else {
+            double sum = 0.0;
+            for (size_t i = 0; i < n; ++i) sum += sorted[i];
+            rawAvgDt = std::clamp(sum / static_cast<double>(n), 1.0 / 240.0, 1.0 / 8.0);
+        }
+
+        // Standard-cadence soft lock: snaps within +/-3.5% of cinema/video/game rates for quartz-stable pacing
+        static constexpr double kStdRates[] = {
+            23.976, 24.0, 25.0, 29.97, 30.0, 48.0, 50.0, 59.94, 60.0, 72.0, 90.0, 120.0
+        };
+        const double rawFps = 1.0 / rawAvgDt;
+        double lockedDt = rawAvgDt;
+        for (double r : kStdRates) {
+            if (std::abs(rawFps - r) / r <= 0.035) {
+                lockedDt = 0.75 * (1.0 / r) + 0.25 * rawAvgDt;
+                break;
+            }
+        }
+        avgCapDt = lockedDt;
+    };
+
+    CapturedFrame pollFrame;
+    int lastSubmittedSlot = -1;
+    int64_t lastCapTsNs = frame.timestampNs;
+
+    auto pushToQueue = [&](const FrameView& fv) {
+        auto storeAt = [&](int idx) {
+            if (fv.directSlot < 0) {
+                std::swap(queuedFrames[idx], pollFrame);
+                queuedViews[idx] = {queuedFrames[idx].rgba.data(), queuedFrames[idx].rgba.size(),
+                                    queuedFrames[idx].width, queuedFrames[idx].height,
+                                    queuedFrames[idx].isBgr, -1,
+                                    queuedFrames[idx].timestampNs, queuedFrames[idx].contentHash};
+            } else {
+                queuedViews[idx] = fv;
+            }
+        };
+        if (queueCount < 2) {
+            storeAt(queueCount++);
+        } else {
+            // Queue full (2 pending): keep newest frames without blocking PipeWire
+            if (queuedViews[1].directSlot < 0) {
+                std::swap(queuedFrames[0], queuedFrames[1]);
+                queuedViews[0] = {queuedFrames[0].rgba.data(), queuedFrames[0].rgba.size(),
+                                  queuedFrames[0].width, queuedFrames[0].height,
+                                  queuedFrames[0].isBgr, -1,
+                                  queuedFrames[0].timestampNs, queuedFrames[0].contentHash};
+            } else {
+                queuedViews[0] = queuedViews[1];
+            }
+            storeAt(1);
+        }
+    };
+
+    auto popFromQueueToActive = [&]() {
+        if (queuedViews[0].directSlot < 0) {
+            std::swap(frame, queuedFrames[0]);
+            activeView = {frame.rgba.data(), frame.rgba.size(), frame.width, frame.height,
+                          frame.isBgr, -1, frame.timestampNs, frame.contentHash};
+        } else {
+            activeView = queuedViews[0];
+        }
+        if (queueCount == 2) {
+            if (queuedViews[1].directSlot < 0) {
+                std::swap(queuedFrames[0], queuedFrames[1]);
+                queuedViews[0] = {queuedFrames[0].rgba.data(), queuedFrames[0].rgba.size(),
+                                  queuedFrames[0].width, queuedFrames[0].height,
+                                  queuedFrames[0].isBgr, -1,
+                                  queuedFrames[0].timestampNs, queuedFrames[0].contentHash};
+            } else {
+                queuedViews[0] = queuedViews[1];
+            }
+            queuedViews[1] = {};
+            queueCount = 1;
+        } else {
+            queuedViews[0] = {};
+            queueCount = 0;
+        }
+    };
+
+    auto fpsTimer = Clock::now();
+    int capCount = 0;
+    std::vector<double> presentIntervalsMs;
+    presentIntervalsMs.reserve(512);
+    Clock::time_point lastPresentTime{};
+    int outCount = 0;
+    uint64_t totalCaptured = 1;
+    int capFps = 60;
+    int outFps = useFg ? (m_profile.fgMode == "Adaptive" ? m_profile.fgTargetFps : 60 * m_profile.fgMultiplier) : 60;
+    m_overlay.setHudStats(capFps, outFps, m_profile.drawFps);
+
+    auto lastCapTime = Clock::now();
+    auto lastTickTime = lastCapTime;
+    const bool adaptive = (m_profile.fgMode == "Adaptive");
+    const auto targetOutDt = std::chrono::duration<double>(1.0 / std::max(30, m_profile.fgTargetFps));
+    auto nextPresent = Clock::now();
+
+    double displayPhase = 1.0;
+    bool heldStatic = true;
+    bool pendingPush = false;
+
+    bool canBypassScaler = (m_profile.scalingType == "Off") &&
+                           m_profile.cropLeft == 0 && m_profile.cropTop == 0 &&
+                           m_profile.cropRight == 0 && m_profile.cropBottom == 0 &&
+                           curW == static_cast<uint32_t>(mon.width) &&
+                           curH == static_cast<uint32_t>(mon.height);
+
+    auto handleResizeOrFormat = [&](const FrameView& fv) -> bool {
+        if (fv.width == 0 || fv.height == 0 || fv.ptr == nullptr) return false;
+        if (fv.width == curW && fv.height == curH && fv.isBgr == curBgr) return true;
+        if (useFg && (fv.width < 128 || fv.height < 128)) return false;
+        vkDeviceWaitIdle(m_vk.device());
+        curW = fv.width;
+        curH = fv.height;
+        curBgr = fv.isBgr;
+        canBypassScaler = (m_profile.scalingType == "Off") &&
+                          m_profile.cropLeft == 0 && m_profile.cropTop == 0 &&
+                          m_profile.cropRight == 0 && m_profile.cropBottom == 0 &&
+                          curW == static_cast<uint32_t>(mon.width) &&
+                          curH == static_cast<uint32_t>(mon.height);
+        m_vk.destroyImage(rawInputImg);
+        if (!m_vk.createImage(curW, curH, rawFmtFor(curBgr),
+                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, rawInputImg)) {
+            m_running.store(false);
+            emit sessionStopped("Failed to recreate raw input texture after resize");
+            return false;
+        }
+        if (useFg) {
+            Lsfg3Config lcfg;
+            lcfg.width = curW;
+            lcfg.height = curH;
+            lcfg.cropLeft = static_cast<uint32_t>(std::max(0, m_profile.cropLeft));
+            lcfg.cropTop = static_cast<uint32_t>(std::max(0, m_profile.cropTop));
+            lcfg.flowScale = static_cast<float>(m_profile.fgFlowScale);
+            lcfg.performanceMode = m_profile.fgPerformance;
+            lcfg.hdrSupport = m_profile.hdrSupport;
+            std::string reinitErr;
+            if (!m_lsfg3.init(m_vk, m_dll, lcfg, &reinitErr)) {
+                m_running.store(false);
+                emit sessionStopped(QString::fromStdString("LSFG3 resize re-init failed: " + reinitErr));
+                return false;
+            }
+            VkCommandBuffer cmd = m_vk.beginSingleTimeCommands();
+            cmdUploadView(cmd, fv);
+            m_lsfg3.pushFrame(cmd, rawInputImg.view);
+            m_vk.endSingleTimeCommands(cmd);
+        }
+        return true;
+    };
+
+    auto presentAsync = [&](bool doUploadAndPush, bool interpolate, float tVal) {
+        if (!m_running.load()) return;
+        if (doUploadAndPush && activeView.directSlot >= 0) {
+            lastSubmittedSlot = activeView.directSlot;
+        }
+        m_overlay.renderAndPresent([&](VkCommandBuffer cmd, uint32_t) -> const VulkanImage& {
+            if (doUploadAndPush) {
+                cmdUploadView(cmd, activeView);
+                if (useFg && m_lsfg3.initialized()) {
+                    m_lsfg3.pushFrame(cmd, rawInputImg.view);
+                }
+            }
+            if (useFg && interpolate && m_lsfg3.initialized()) {
+                VulkanImage& gen = m_lsfg3.generateFrame(cmd, tVal);
+                return canBypassScaler ? gen : m_scaler.run(cmd, gen, capFps, outFps);
+            }
+            return canBypassScaler ? rawInputImg : m_scaler.run(cmd, rawInputImg, capFps, outFps);
+        });
+        ++outCount;
+        const auto pNow = Clock::now();
+        if (lastPresentTime.time_since_epoch().count() != 0) {
+            presentIntervalsMs.push_back(std::chrono::duration<double, std::milli>(pNow - lastPresentTime).count());
+        }
+        lastPresentTime = pNow;
+    };
+
+    while (m_running.load()) {
+        m_overlay.pumpEvents();
+
+        FrameView pollView{};
+        bool gotFrame = false;
+        const int dSlot = m_capture->acquireLatestDirectSlot(
+            lastSeq,
+            activeView.directSlot,
+            (queueCount >= 1) ? queuedViews[0].directSlot : -1,
+            (queueCount >= 2) ? queuedViews[1].directSlot : -1,
+            lastSubmittedSlot);
+        if (dSlot >= 0) {
+            const DirectWriteSlot& ds = directSlots[dSlot];
+            pollView = {static_cast<const uint8_t*>(ds.mapped),
+                        static_cast<size_t>(ds.width) * ds.height * 4u,
+                        ds.width, ds.height, ds.isBgr, dSlot,
+                        ds.timestampNs, ds.contentHash};
+            gotFrame = true;
+        } else if (m_capture->acquireLatestFrame(pollFrame, lastSeq)) {
+            pollView = {pollFrame.rgba.data(), pollFrame.rgba.size(),
+                        pollFrame.width, pollFrame.height, pollFrame.isBgr, -1,
+                        pollFrame.timestampNs, pollFrame.contentHash};
+            gotFrame = true;
+        }
+        if (gotFrame && (pollView.width == 0 || pollView.height == 0 || pollView.ptr == nullptr)) {
+            gotFrame = false;
+        }
+
+        if (gotFrame) {
+            const auto now = Clock::now();
+            // True PipeWire arrival cadence (unaffected by render-thread poll jitter!)
+            double dtSinceCap = std::chrono::duration<double>(now - lastCapTime).count();
+            if (pollView.timestampNs > 0 && lastCapTsNs > 0 && pollView.timestampNs > lastCapTsNs) {
+                dtSinceCap = static_cast<double>(pollView.timestampNs - lastCapTsNs) * 1e-9;
+            }
+
+            // O(1) duplicate check using PipeWire's cached-RAM contentHash (ZERO uncached WC reads!)
+            const FrameView& refView = (queueCount > 0) ? queuedViews[queueCount - 1] : activeView;
+            const bool isDuplicate = useFg && pollView.contentHash != 0 &&
+                                     pollView.contentHash == refView.contentHash &&
+                                     pollView.width == refView.width && pollView.height == refView.height &&
+                                     dtSinceCap < 0.25;
+
+            if (!isDuplicate) {
+                recordCapInterval(dtSinceCap);
+                lastCapTime = now;
+                if (pollView.timestampNs > 0) lastCapTsNs = pollView.timestampNs;
+                ++capCount;
+                ++totalCaptured;
+
+                if (useFg) {
+                    if (!pendingPush && queueCount == 0 && (heldStatic || displayPhase >= 0.85)) {
+                        if (pollView.directSlot < 0) {
+                            std::swap(frame, pollFrame);
+                            activeView = {frame.rgba.data(), frame.rgba.size(), frame.width, frame.height,
+                                          frame.isBgr, -1, frame.timestampNs, frame.contentHash};
+                        } else {
+                            activeView = pollView;
+                        }
+                        handleResizeOrFormat(activeView);
+                        pendingPush = true;
+                        displayPhase = heldStatic ? 0.02 : std::clamp(displayPhase - 1.0, 0.01, 0.25);
+                        heldStatic = false;
+                    } else {
+                        pushToQueue(pollView);
+                    }
+                } else {
+                    if (pollView.directSlot < 0) {
+                        std::swap(frame, pollFrame);
+                        activeView = {frame.rgba.data(), frame.rgba.size(), frame.width, frame.height,
+                                      frame.isBgr, -1, frame.timestampNs, frame.contentHash};
+                    } else {
+                        activeView = pollView;
+                    }
+                    handleResizeOrFormat(activeView);
+                    presentAsync(true, false, 0.0f);
+                    pendingPush = false;
+                }
+            }
+        }
+
+        const auto now = Clock::now();
+
+        if (useFg) {
+            // Unified DLSS MFG-grade Continuous Elastic PLL for BOTH Adaptive and Fixed (2x..20x) modes:
+            // - Adaptive: fixed target output cadence (1 / fgTargetFps)
+            // - Fixed:    locked multiplier cadence (avgCapDt / fgMultiplier) with 2-slot FIFO jitter absorption!
+            const auto stepOutDt = adaptive
+                ? targetOutDt
+                : std::chrono::duration<double>(
+                      std::clamp(avgCapDt / static_cast<double>(std::clamp(m_profile.fgMultiplier, 2, 20)),
+                                 1.0 / 360.0, 1.0 / 24.0));
+
+            const int qTarget = std::clamp(m_profile.queueTarget, 0, 2);
+
+            if (now >= nextPresent) {
+                const double tickDt = std::clamp(std::chrono::duration<double>(now - lastTickTime).count(), 0.0, 0.1);
+                lastTickTime = now;
+
+                if (!heldStatic) {
+                    // Queue-target aware Elastic Continuous PLL:
+                    // - queueTarget=0 (Oyun): ultra-low latency, drains immediately
+                    // - queueTarget=1 (Video): 1-frame jitter headroom
+                    // - queueTarget=2 (Film): 2-frame cinema buffer for rock-solid 24fps smoothness
+                    double pllScale = 1.0;
+                    if (queueCount > qTarget) {
+                        pllScale = (queueCount - qTarget >= 2) ? 1.32 : (qTarget == 0 ? 1.12 : 1.18);
+                    } else if (queueCount == qTarget && queueCount > 0) {
+                        pllScale = 1.02;
+                    } else if (queueCount == 0) {
+                        if (displayPhase > 0.94) {
+                            pllScale = 0.20;
+                        } else if (displayPhase > 0.85) {
+                            pllScale = 0.55;
+                        } else if (qTarget >= 2) {
+                            pllScale = 0.96; // gently build 1-frame cinema buffer
+                        }
+                    }
+
+                    displayPhase += (tickDt / std::max(0.004, avgCapDt)) * pllScale;
+                    if (displayPhase >= 1.0) {
+                        if (queueCount > 0) {
+                            popFromQueueToActive();
+                            handleResizeOrFormat(activeView);
+                            pendingPush = true;
+                            displayPhase = std::clamp(displayPhase - 1.0, 0.01, 0.30);
+                        } else {
+                            const double sinceLastCap = std::chrono::duration<double>(now - lastCapTime).count();
+                            if (sinceLastCap > std::max(0.08, 2.2 * avgCapDt)) {
+                                heldStatic = true;
+                                displayPhase = 1.0;
+                            } else {
+                                displayPhase = 0.99;
+                            }
+                        }
+                    }
+                } else if (queueCount > 0) {
+                    popFromQueueToActive();
+                    handleResizeOrFormat(activeView);
+                    pendingPush = true;
+                    heldStatic = false;
+                    displayPhase = 0.02;
+                }
+
+                const bool canInterp = (totalCaptured >= 2) && !heldStatic && (displayPhase < 0.97);
+                const float t = static_cast<float>(std::clamp(displayPhase, 0.01, 0.97));
+
+                presentAsync(pendingPush, canInterp, t);
+                pendingPush = false;
+
+                nextPresent += std::chrono::duration_cast<Clock::duration>(stepOutDt);
+                const auto afterPresent = Clock::now();
+                if (nextPresent < afterPresent - std::chrono::milliseconds(4)) {
+                    nextPresent = afterPresent;
+                }
+            } else {
+                const auto wakeAt = std::min(nextPresent, now + std::chrono::microseconds(1500));
+                waitUntilPrecise<Clock>(wakeAt, m_running);
+            }
+        } else {
+            std::this_thread::sleep_for(std::chrono::microseconds(600));
+        }
+
+        const auto fpsNow = Clock::now();
+        const double sec = std::chrono::duration<double>(fpsNow - fpsTimer).count();
+        if (sec >= 1.0) {
+            capFps = static_cast<int>(std::lround(capCount / sec));
+            outFps = static_cast<int>(std::lround(outCount / sec));
+            capCount = 0;
+            outCount = 0;
+            fpsTimer = fpsNow;
+            m_overlay.setHudStats(capFps, outFps, m_profile.drawFps);
+            double p50 = 0.0, p99 = 0.0, pMax = 0.0;
+            int hitches = 0;
+            if (!presentIntervalsMs.empty()) {
+                std::vector<double> s = presentIntervalsMs;
+                std::sort(s.begin(), s.end());
+                p50 = s[s.size() / 2];
+                p99 = s[std::min(s.size() - 1, (s.size() * 99) / 100)];
+                pMax = s.back();
+                for (double v : s) if (v > 2.0 * p50) ++hitches;
+            }
+            presentIntervalsMs.clear();
+            emit statusUpdated(QString("%1x%2 -> %3x%4  |  %5 / %6 FPS  |  frame p50=%7ms p99=%8ms max=%9ms stutter=%10%11")
+                                   .arg(curW).arg(curH).arg(mon.width).arg(mon.height)
+                                   .arg(capFps).arg(outFps)
+                                   .arg(p50, 0, 'f', 2).arg(p99, 0, 'f', 2).arg(pMax, 0, 'f', 2)
+                                   .arg(hitches).arg(m_rtPriority ? " rt" : ""));
+        }
+    }
+
+    vkDeviceWaitIdle(m_vk.device());
+    destroyAllDirect();
+    m_vk.destroyBuffer(fallbackStaging);
+    m_vk.destroyImage(rawInputImg);
+}
+
+} // namespace ls

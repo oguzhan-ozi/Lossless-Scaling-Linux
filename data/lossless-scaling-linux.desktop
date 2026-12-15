@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Lossless Scaling Linux
+GenericName=Frame Generation & Upscaling
+Comment=Native Linux Vulkan Frame Generation (LSFG 3.1) and Upscaling
+Exec=lossless-scaling-linux
+Icon=lossless-scaling-linux
+Terminal=false
+Categories=Game;Utility;Graphics;
+Keywords=frame generation;upscaling;lsfg;fsr;vulkan;gaming;fps;
+StartupWMClass=lossless-scaling-linux

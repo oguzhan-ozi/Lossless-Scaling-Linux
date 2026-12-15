@@ -1,0 +1,13 @@
+build/
+build-*/
+dist/
+third_party/
+*.AppImage
+*.deb
+*.rpm
+*.tar.gz
+*.dll
+*.exe
+.DS_Store
+*~
+*.swp

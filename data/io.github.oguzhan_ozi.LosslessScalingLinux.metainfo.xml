@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.oguzhan_ozi.LosslessScalingLinux</id>
+  <name>Lossless Scaling Linux</name>
+  <summary>Native Linux Vulkan Frame Generation (LSFG 3.1) and Upscaling</summary>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <developer id="io.github.oguzhan_ozi">
+    <name>Oğuzhan Arslan</name>
+  </developer>
+  <description>
+    <p>
+      Lossless Scaling Linux is a native C++20 / Qt6 / Vulkan frame generation and upscaling
+      application for Linux desktops. It loads native SPIR-V compute shaders from your local
+      Lossless.dll and provides zero-picker window scaling with a 5-second countdown, instant
+      Ctrl+Alt+S global hotkey toggling, preset profiles for Movies, Video, and Gaming, and
+      9 interface languages.
+    </p>
+  </description>
+  <launchable type="desktop-id">lossless-scaling-linux.desktop</launchable>
+  <url type="homepage">https://github.com/oguzhan-ozi/Lossless-Scaling-Linux</url>
+  <url type="bugtracker">https://github.com/oguzhan-ozi/Lossless-Scaling-Linux/issues</url>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="3.2.2" date="2026-12-15"/>
+  </releases>
+</component>
