@@ -56,7 +56,7 @@ cmake --build build -j$(nproc)
 ./build/lossless-scaling-linux
 ```
 
-Dependencies: C++20 compiler, CMake ≥ 3.22, Ninja, `glslc`, Qt 6 (`Widgets`, `DBus`), Vulkan loader + headers, `libpipewire-0.3`, `libevdev`, `libX11`/`libXext`/`libXfixes`/`libXrandr`, `wayland-client`.
+Dependencies: C++20 compiler, CMake ≥ 3.22, Ninja, `glslc`, Qt 6 (`Widgets`, `DBus`, `Network`), Vulkan loader + headers, `libpipewire-0.3`, `libevdev`, `libX11`/`libXext`/`libXfixes`/`libXrandr`, `wayland-client`.
 
 ## Usage
 

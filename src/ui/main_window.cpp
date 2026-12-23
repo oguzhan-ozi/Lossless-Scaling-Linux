@@ -15,6 +15,8 @@
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMessageBox>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
 #include <QVBoxLayout>
 
 namespace ls {
@@ -78,6 +80,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_autoTimer = new QTimer(this);
     connect(m_autoTimer, &QTimer::timeout, this, &MainWindow::autoScaleTick);
     m_autoTimer->start(1000);
+    if (m_cfg.checkUpdates) checkForUpdate();
 
     retranslateUi();
     updateReadyStatus();
@@ -211,6 +214,10 @@ void MainWindow::buildUi() {
     m_statusLabel = new QLabel(footer);
     m_statusLabel->setObjectName("StatusLabel");
     footLay->addWidget(m_statusLabel, 1);
+    m_updateLabel = new QLabel(footer);
+    m_updateLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    m_updateLabel->setOpenExternalLinks(true);
+    footLay->addWidget(m_updateLabel);
     outer->addWidget(footer);
 
     connect(m_profilePage, &ProfilePage::profileModified, this, &MainWindow::onProfileModified);
@@ -280,6 +287,10 @@ void MainWindow::retranslateUi() {
         m_scaleBtn->setText(QString::number(m_countdownRemaining));
     } else {
         m_scaleBtn->setText(I18n::tr("Scale"));
+    }
+    if (!m_updateVersion.isEmpty()) {
+        m_updateLabel->setText(QString("<a href=\"https://github.com/oguzhan-ozi/Lossless-Scaling-Linux/releases/latest\" "
+                                       "style=\"color:#38BDF8;\">%1</a>").arg(I18n::tr("UpdateAvailable").arg(m_updateVersion)));
     }
     m_profilePage->retranslate();
     m_manualPage->retranslate();
@@ -366,7 +377,12 @@ void MainWindow::onConfigChanged(const AppConfig& newCfg) {
     const bool dllChanged = (newCfg.dllPath != m_cfg.dllPath);
     const bool startupChanged = (newCfg.startAtStartup != m_cfg.startAtStartup);
 
-    m_cfg = newCfg;
+    // The settings page holds a copy from startup; these three are changed elsewhere since
+    AppConfig merged = newCfg;
+    merged.profiles = m_cfg.profiles;
+    merged.selectedProfileIndex = m_cfg.selectedProfileIndex;
+    merged.notifiedVersion = m_cfg.notifiedVersion;
+    m_cfg = merged;
     ConfigManager::save(m_cfg);
 
     if (startupChanged) ConfigManager::updateAutostartDesktop(m_cfg.startAtStartup);
@@ -459,7 +475,33 @@ void MainWindow::toggleScalingImmediate() {
 // Shown in the status bar, and as a desktop notification when the user is not looking at this window
 void MainWindow::notifyProblem(const QString& text) {
     m_statusLabel->setText(text);
-    if (isActiveWindow()) return;
+    if (!isActiveWindow()) sendNotification(text);
+}
+
+void MainWindow::checkForUpdate() {
+    auto* net = new QNetworkAccessManager(this);
+    QNetworkRequest req(QUrl("https://api.github.com/repos/oguzhan-ozi/Lossless-Scaling-Linux/releases/latest"));
+    req.setTransferTimeout(10000);
+    QNetworkReply* reply = net->get(req);
+    connect(reply, &QNetworkReply::finished, this, [this, net, reply]() {
+        // Offline or rate limited: stay silent, the next start tries again
+        if (reply->error() == QNetworkReply::NoError) onUpdateReply(reply->readAll());
+        net->deleteLater();
+    });
+}
+
+void MainWindow::onUpdateReply(const QByteArray& body) {
+    m_updateVersion = newerReleaseVersion(body, APP_VERSION);
+    if (m_updateVersion.isEmpty()) return;
+    retranslateUi();
+    if (m_cfg.notifiedVersion == m_updateVersion) return;
+    m_cfg.notifiedVersion = m_updateVersion;
+    ConfigManager::save(m_cfg);
+    sendNotification(I18n::tr("UpdateAvailable").arg(m_updateVersion) +
+                     "\ngithub.com/oguzhan-ozi/Lossless-Scaling-Linux/releases");
+}
+
+void MainWindow::sendNotification(const QString& text) {
     QDBusMessage msg = QDBusMessage::createMethodCall("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
                                                       "org.freedesktop.Notifications", "Notify");
     msg << "Lossless Scaling" << 0u << "lossless-scaling-linux" << "Lossless Scaling" << text

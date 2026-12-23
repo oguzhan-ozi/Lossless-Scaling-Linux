@@ -332,6 +332,14 @@ const std::unordered_map<std::string, Entry>& dict() {
             "Show", "Göster", "Afficher", "Mostrar",
             "Mostrar", "Anzeigen", "显示", "表示", "दिखाएं"
         }},
+        {"CheckUpdates", {
+            "Check for updates at startup", "Açılışta güncellemeleri denetle", "Rechercher les mises à jour au démarrage", "Buscar actualizaciones al iniciar",
+            "Verificar atualizações ao iniciar", "Beim Start nach Updates suchen", "启动时检查更新", "起動時に更新を確認", "शुरू होने पर अपडेट जाँचें"
+        }},
+        {"UpdateAvailable", {
+            "Version %1 is available", "Yeni sürüm var: %1", "La version %1 est disponible", "La versión %1 está disponible",
+            "A versão %1 está disponível", "Version %1 ist verfügbar", "新版本 %1 可用", "バージョン %1 が利用可能です", "संस्करण %1 उपलब्ध है"
+        }},
         {"StartFailed", {
             "Could not start: %1", "Başlatılamadı: %1", "Échec du démarrage : %1", "No se pudo iniciar: %1",
             "Não foi possível iniciar: %1", "Start fehlgeschlagen: %1", "启动失败：%1", "開始できませんでした: %1", "शुरू नहीं हो सका: %1"

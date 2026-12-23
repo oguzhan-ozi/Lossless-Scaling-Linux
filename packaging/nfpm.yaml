@@ -20,6 +20,7 @@ overrides:
     depends:
       - libqt6widgets6
       - libqt6dbus6
+      - libqt6network6
       - libvulkan1
       - libpipewire-0.3-0
       - libevdev2

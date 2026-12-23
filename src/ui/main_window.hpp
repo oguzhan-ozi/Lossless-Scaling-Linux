@@ -56,6 +56,9 @@ private:
     void startScalingSession();
     void autoScaleTick();
     void notifyProblem(const QString& text);
+    void sendNotification(const QString& text);
+    void checkForUpdate();
+    void onUpdateReply(const QByteArray& body);
     void stopScalingSession();
     Profile activeProfile() const;
 
@@ -72,6 +75,8 @@ private:
     QPushButton* m_settingsBtn = nullptr;
     QPushButton* m_scaleBtn = nullptr;
     QLabel* m_statusLabel = nullptr;
+    QLabel* m_updateLabel = nullptr;
+    QString m_updateVersion;
 
     QStackedWidget* m_stack = nullptr;
     ProfilePage* m_profilePage = nullptr;

@@ -41,6 +41,7 @@ jobs:
           dpkg-deb -f dist/*.deb Version Depends
           sudo apt-get install -y ./dist/*.deb
           lossless-scaling-linux --test-autoscale
+          lossless-scaling-linux --test-update
           APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --test-autoscale
 
       - name: Upload DEB & AppImage artifacts
@@ -76,6 +77,7 @@ jobs:
           rpm -qp --qf '%{EPOCH}:%{VERSION}-%{RELEASE}\n' dist/*.rpm
           dnf install -y ./dist/*.rpm
           lossless-scaling-linux --test-autoscale
+          lossless-scaling-linux --test-update
 
       - name: Upload RPM artifact
         uses: actions/upload-artifact@v4

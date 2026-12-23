@@ -10,6 +10,7 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QVersionNumber>
 
 namespace ls {
 
@@ -134,6 +135,14 @@ int findAutoScaleProfile(const std::vector<Profile>& profiles, const QStringList
     return -1;
 }
 
+QString newerReleaseVersion(const QByteArray& releaseJson, const QString& current) {
+    QString tag = QJsonDocument::fromJson(releaseJson).object().value("tag_name").toString();
+    if (tag.startsWith('v')) tag.remove(0, 1);
+    const QVersionNumber latest = QVersionNumber::fromString(tag);
+    // normalized: Qt orders 1.5 before 1.5.0
+    return latest.normalized() > QVersionNumber::fromString(current).normalized() ? latest.toString() : QString();
+}
+
 QString ConfigManager::configDir() {
     return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + "/lossless-scaling-linux";
 }
@@ -179,6 +188,8 @@ AppConfig ConfigManager::load() {
             cfg.closeToTray = o.value("closeToTray").toBool(true);
             cfg.startAtStartup = o.value("startAtStartup").toBool(false);
             cfg.startMinimized = o.value("startMinimized").toBool(false);
+            cfg.checkUpdates = o.value("checkUpdates").toBool(true);
+            cfg.notifiedVersion = o.value("notifiedVersion").toString();
             cfg.presetsSeeded = o.value("presetsSeeded").toBool(false);
             cfg.selectedProfileIndex = o.value("selectedProfileIndex").toInt(0);
 
@@ -301,6 +312,8 @@ bool ConfigManager::save(const AppConfig& cfg) {
     o["closeToTray"] = cfg.closeToTray;
     o["startAtStartup"] = cfg.startAtStartup;
     o["startMinimized"] = cfg.startMinimized;
+    o["checkUpdates"] = cfg.checkUpdates;
+    o["notifiedVersion"] = cfg.notifiedVersion;
     o["presetsSeeded"] = cfg.presetsSeeded;
     o["selectedProfileIndex"] = cfg.selectedProfileIndex;
 

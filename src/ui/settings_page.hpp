@@ -43,9 +43,11 @@ private:
     FluentRow* m_minTrayRow = nullptr;
     FluentRow* m_closeTrayRow = nullptr;
     FluentRow* m_startupRow = nullptr;
+    FluentRow* m_updatesRow = nullptr;
     FluentToggleSwitch* m_minTray = nullptr;
     FluentToggleSwitch* m_closeTray = nullptr;
     FluentToggleSwitch* m_startup = nullptr;
+    FluentToggleSwitch* m_updates = nullptr;
 
     FluentCard* m_engineCard = nullptr;
     FluentRow* m_dllRow = nullptr;

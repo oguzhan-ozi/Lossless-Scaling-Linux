@@ -9,7 +9,7 @@ set(CMAKE_AUTORCC ON)
 if(NOT Vulkan_INCLUDE_DIR AND NOT EXISTS "/usr/include/vulkan/vulkan.h" AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers/vulkan/vulkan.h")
     set(Vulkan_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/third_party/vulkan-headers" CACHE PATH "Local Vulkan Headers" FORCE)
 endif()
-find_package(Qt6 REQUIRED COMPONENTS Widgets DBus)
+find_package(Qt6 REQUIRED COMPONENTS Widgets DBus Network)
 find_package(Vulkan REQUIRED)
 find_package(PkgConfig REQUIRED)
 
@@ -100,6 +100,7 @@ target_compile_definitions(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE
     Qt6::Widgets
     Qt6::DBus
+    Qt6::Network
     Vulkan::Vulkan
     PkgConfig::PIPEWIRE
     PkgConfig::EVDEV

@@ -60,12 +60,15 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     m_minTray = new FluentToggleSwitch(m_behCard);
     m_closeTray = new FluentToggleSwitch(m_behCard);
     m_startup = new FluentToggleSwitch(m_behCard);
+    m_updates = new FluentToggleSwitch(m_behCard);
     m_minTrayRow = new FluentRow("", m_minTray, m_behCard);
     m_closeTrayRow = new FluentRow("", m_closeTray, m_behCard);
     m_startupRow = new FluentRow("", m_startup, m_behCard);
+    m_updatesRow = new FluentRow("", m_updates, m_behCard);
     m_behCard->addRow(m_minTrayRow);
     m_behCard->addRow(m_closeTrayRow);
     m_behCard->addRow(m_startupRow);
+    m_behCard->addRow(m_updatesRow);
     v->addWidget(m_behCard);
 
     // Engine / Lossless.dll Card
@@ -150,6 +153,9 @@ SettingsPage::SettingsPage(QWidget* parent) : QWidget(parent) {
     connect(m_startup, &FluentToggleSwitch::toggled, this, [this](bool) {
         if (!m_loading) emitChange();
     });
+    connect(m_updates, &FluentToggleSwitch::toggled, this, [this](bool) {
+        if (!m_loading) emitChange();
+    });
     connect(m_allowFp16, &FluentToggleSwitch::toggled, this, [this](bool) {
         if (!m_loading) emitChange();
     });
@@ -179,6 +185,7 @@ void SettingsPage::loadConfig(const AppConfig& cfg) {
     m_minTray->setChecked(cfg.minimizeToTray, false);
     m_closeTray->setChecked(cfg.closeToTray, false);
     m_startup->setChecked(cfg.startAtStartup, false);
+    m_updates->setChecked(cfg.checkUpdates, false);
     m_dllEdit->setText(cfg.dllPath);
     m_allowFp16->setChecked(cfg.allowFp16, false);
     m_loading = false;
@@ -191,6 +198,7 @@ void SettingsPage::emitChange() {
     m_cfg.minimizeToTray = m_minTray->isChecked();
     m_cfg.closeToTray = m_closeTray->isChecked();
     m_cfg.startAtStartup = m_startup->isChecked();
+    m_cfg.checkUpdates = m_updates->isChecked();
     m_cfg.dllPath = m_dllEdit->text().trimmed();
     m_cfg.allowFp16 = m_allowFp16->isChecked();
     emit configChanged(m_cfg);
@@ -212,6 +220,7 @@ void SettingsPage::retranslate() {
     m_minTrayRow->setLabel(I18n::tr("MinimizeToTray"));
     m_closeTrayRow->setLabel(I18n::tr("CloseToTray"));
     m_startupRow->setLabel(I18n::tr("StartAtStartup"));
+    m_updatesRow->setLabel(I18n::tr("CheckUpdates"));
 
     m_dllRow->setLabel(I18n::tr("LosslessDll"));
     m_browseBtn->setText(I18n::tr("Browse"));
@@ -230,14 +239,14 @@ void SettingsPage::retranslate() {
 
     const QString onT = I18n::tr("On");
     const QString offT = I18n::tr("Off");
-    for (FluentToggleSwitch* sw : {m_minTray, m_closeTray, m_startup, m_allowFp16}) {
+    for (FluentToggleSwitch* sw : {m_minTray, m_closeTray, m_startup, m_updates, m_allowFp16}) {
         sw->setStateTexts(onT, offT);
     }
     m_loading = false;
 }
 
 void SettingsPage::setLightTheme(bool light) {
-    for (FluentToggleSwitch* sw : {m_minTray, m_closeTray, m_startup, m_allowFp16}) {
+    for (FluentToggleSwitch* sw : {m_minTray, m_closeTray, m_startup, m_updates, m_allowFp16}) {
         sw->setLightTheme(light);
     }
 }

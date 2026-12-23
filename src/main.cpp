@@ -264,6 +264,16 @@ int runTestAutoScale() {
     return ok ? 0 : 1;
 }
 
+int runTestUpdate() {
+    auto check = [](const char* json) { return ls::newerReleaseVersion(json, "1.5.0"); };
+    const bool ok = check(R"({"tag_name":"v1.5.1"})") == "1.5.1" && check(R"({"tag_name":"v1.10.0"})") == "1.10.0" &&
+                    check(R"({"tag_name":"v1.5.0"})").isEmpty() && check(R"({"tag_name":"v1.5"})").isEmpty() &&
+                    check(R"({"tag_name":"v1.0.0"})").isEmpty() && check(R"({"tag_name":"nightly"})").isEmpty() &&
+                    check(R"({"message":"rate limit"})").isEmpty() && check("<html>").isEmpty() && check("").isEmpty();
+    std::cout << "[test-update] " << (ok ? "PASS" : "FAIL") << "\n";
+    return ok ? 0 : 1;
+}
+
 int runTestMonitors() {
     using namespace ls;
     const auto mons = DisplayInfo::enumerateMonitors();
@@ -450,6 +460,7 @@ int main(int argc, char* argv[]) {
     bool testHotkeys = false;
     bool testMonitors = false;
     bool testAutoScale = false;
+    bool testUpdate = false;
     int testSessionSec = 0;
     int testContentFps = 0;
     bool startMinimized = false;
@@ -474,6 +485,8 @@ int main(int argc, char* argv[]) {
             testMonitors = true;
         } else if (arg == "--test-autoscale") {
             testAutoScale = true;
+        } else if (arg == "--test-update") {
+            testUpdate = true;
         } else if (arg == "--test-session") {
             testSessionSec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::atoi(argv[++i]) : 3;
         } else if (arg == "--bench-content" && i + 1 < argc) {
@@ -494,6 +507,9 @@ int main(int argc, char* argv[]) {
     }
     if (testAutoScale) {
         return runTestAutoScale();
+    }
+    if (testUpdate) {
+        return runTestUpdate();
     }
     if (testHotkeys) {
         return runTestHotkeys();

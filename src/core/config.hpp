@@ -68,6 +68,9 @@ struct Profile {
 // First auto-scale profile with a filter contained in one of the window's names (title, class, process), or -1
 int findAutoScaleProfile(const std::vector<Profile>& profiles, const QStringList& windowNames);
 
+// Version in a GitHub "latest release" response if it is newer than current, else empty
+QString newerReleaseVersion(const QByteArray& releaseJson, const QString& current);
+
 struct AppConfig {
     QString dllPath;
     QString scaleHotkey = "Ctrl+Alt+S";
@@ -78,6 +81,8 @@ struct AppConfig {
     bool closeToTray = true;
     bool startAtStartup = false;
     bool startMinimized = false;
+    bool checkUpdates = true;
+    QString notifiedVersion;         // last new version announced, so each one is announced once
     bool presetsSeeded = false;
     int selectedProfileIndex = 0;
     std::vector<Profile> profiles;
