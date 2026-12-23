@@ -49,7 +49,7 @@ bool VulkanContext::init(const std::string& preferredGpu, bool requestFp16, bool
     VkApplicationInfo app{};
     app.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     app.pApplicationName = "Lossless Scaling Linux";
-    app.applicationVersion = VK_MAKE_VERSION(1, 5, 1);
+    app.applicationVersion = VK_MAKE_VERSION(1, 5, 2);
     app.pEngineName = "LSFG3-VK";
     app.engineVersion = VK_MAKE_VERSION(3, 1, 0);
     app.apiVersion = VK_API_VERSION_1_2;
