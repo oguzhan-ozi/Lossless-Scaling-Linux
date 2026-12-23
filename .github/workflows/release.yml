@@ -36,6 +36,13 @@ jobs:
           sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
           APPIMAGE_EXTRACT_AND_RUN=1 ./packaging/build-appimage.sh
 
+      - name: Install and start the packages
+        run: |
+          dpkg-deb -f dist/*.deb Version Depends
+          sudo apt-get install -y ./dist/*.deb
+          lossless-scaling-linux --test-autoscale
+          APPIMAGE_EXTRACT_AND_RUN=1 ./dist/*.AppImage --test-autoscale
+
       - name: Upload DEB & AppImage artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -63,6 +70,12 @@ jobs:
         run: |
           chmod +x packaging/build-rpm.sh
           ./packaging/build-rpm.sh
+
+      - name: Install and start the package
+        run: |
+          rpm -qp --qf '%{EPOCH}:%{VERSION}-%{RELEASE}\n' dist/*.rpm
+          dnf install -y ./dist/*.rpm
+          lossless-scaling-linux --test-autoscale
 
       - name: Upload RPM artifact
         uses: actions/upload-artifact@v4
