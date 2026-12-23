@@ -16,6 +16,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 #include <cstring>
+#include <utility>
 
 namespace ls {
 
@@ -62,7 +63,7 @@ void pCbStateChanged(void* userdata, enum pw_stream_state oldState, enum pw_stre
     Q_UNUSED(oldState);
     Q_UNUSED(error);
     auto* ctx = static_cast<PortalStreamCtx*>(userdata);
-    if (state == PW_STREAM_STATE_ERROR) ctx->owner->onStreamClosed();
+    if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) ctx->owner->onStreamClosed();
 }
 
 void pCbParamChanged(void* userdata, uint32_t id, const struct spa_pod* param) {
@@ -149,7 +150,7 @@ bool callPortal(QDBusConnection& bus, QDBusInterface& iface, const QString& meth
         loop.exec();
     }
     if (!waiter.received || waiter.response != 0) {
-        if (errOut) *errOut = "Portal request cancelled or timed out";
+        if (errOut) *errOut = (waiter.response == 1) ? PortalScreenCast::kCancelled : "Portal request failed or timed out";
         return false;
     }
     outResults = waiter.results;
@@ -169,6 +170,9 @@ void PortalScreenCast::onFrameReceived(const uint8_t* data, uint32_t stride, uin
     const size_t rowBytes = static_cast<size_t>(w) * 4;
     const size_t totalBytes = rowBytes * h;
 
+    m_stagingFrame.timestampNs = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                     std::chrono::steady_clock::now().time_since_epoch()).count();
+    m_stagingFrame.contentHash = computeFastFrameHash(data, stride, w, h);
     m_stagingFrame.width = w;
     m_stagingFrame.height = h;
     m_stagingFrame.isBgr = isBgr;
@@ -181,9 +185,17 @@ void PortalScreenCast::onFrameReceived(const uint8_t* data, uint32_t stride, uin
                         data + static_cast<size_t>(y) * stride, rowBytes);
         }
     }
-    std::lock_guard<std::mutex> lk(m_frameMutex);
-    std::swap(m_latestFrame, m_stagingFrame);
-    m_latestFrame.sequence = ++m_seqCounter;
+    {
+        std::lock_guard<std::mutex> lk(m_frameMutex);
+        std::swap(m_latestFrame, m_stagingFrame);
+        m_latestFrame.sequence = ++m_seqCounter;
+    }
+    m_frameCv.notify_one();
+}
+
+void PortalScreenCast::waitForFrame(uint64_t lastSeq, std::chrono::steady_clock::time_point deadline) {
+    std::unique_lock<std::mutex> lk(m_frameMutex);
+    m_frameCv.wait_until(lk, deadline, [&] { return m_seqCounter > lastSeq; });
 }
 
 bool PortalScreenCast::acquireLatestFrame(CapturedFrame& out, uint64_t& lastSeq) {
@@ -218,6 +230,8 @@ bool PortalScreenCast::start(bool windowMode, const std::string& monitorConnecto
     createOpts["session_handle_token"] = s1;
     if (!callPortal(bus, portal, "CreateSession", {createOpts}, t1, res, errOut)) return false;
     m_sessionHandle = res.value("session_handle").toString();
+    bus.connect("org.freedesktop.portal.Desktop", m_sessionHandle, "org.freedesktop.portal.Session", "Closed",
+                &m_closedRelay, SLOT(onClosed()));
 
     QString t2 = mkToken();
     QVariantMap selOpts;
@@ -226,7 +240,7 @@ bool PortalScreenCast::start(bool windowMode, const std::string& monitorConnecto
     selOpts["multiple"] = false;
     selOpts["cursor_mode"] = QVariant::fromValue<uint>(includeCursor ? 2u : 1u);
     selOpts["persist_mode"] = QVariant::fromValue<uint>(2u);
-    if (!m_restoreToken.isEmpty()) selOpts["restore_token"] = m_restoreToken;
+    if (!s_restoreToken.isEmpty()) selOpts["restore_token"] = std::exchange(s_restoreToken, {}); // single-use
     if (!callPortal(bus, portal, "SelectSources", {QVariant::fromValue(QDBusObjectPath(m_sessionHandle)), selOpts}, t2, res, errOut)) {
         stop();
         return false;
@@ -240,9 +254,7 @@ bool PortalScreenCast::start(bool windowMode, const std::string& monitorConnecto
         return false;
     }
 
-    if (res.contains("restore_token")) {
-        m_restoreToken = res.value("restore_token").toString();
-    }
+    s_restoreToken = res.value("restore_token").toString();
 
     // Parse streams[0].node_id
     uint32_t nodeId = 0;
@@ -321,8 +333,9 @@ bool PortalScreenCast::start(bool windowMode, const std::string& monitorConnecto
 }
 
 void PortalScreenCast::stop() {
-    m_running.store(false);
+    const bool wasRunning = m_running.exchange(false);
     if (m_pw) {
+        if (!wasRunning) s_restoreToken.clear(); // stream closed on its own: ask for a window next time
         if (m_pw->threadLoop) {
             pw_thread_loop_stop(m_pw->threadLoop);
             if (m_pw->stream) pw_stream_destroy(m_pw->stream);

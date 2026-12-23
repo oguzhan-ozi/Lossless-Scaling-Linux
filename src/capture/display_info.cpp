@@ -11,12 +11,17 @@
 
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
+#include <X11/Xutil.h>
 #include <X11/extensions/Xrandr.h>
 
 #include <cmath>
 #include <sstream>
 
 namespace ls {
+
+void DisplayInfo::installX11ErrorHandler() {
+    XSetErrorHandler([](Display*, XErrorEvent*) { return 0; }); // failed calls still report through their return value
+}
 
 std::vector<std::string> DisplayInfo::enumerateGpus() {
     return VulkanContext::enumerateGpuNames();
@@ -182,6 +187,18 @@ ActiveWindowInfo DisplayInfo::queryActiveX11Window() {
                     if (XFetchName(dpy, w, &name) && name) {
                         info.title = name;
                         XFree(name);
+                    }
+                    XClassHint cls{};
+                    if (XGetClassHint(dpy, w, &cls)) {
+                        if (cls.res_class) info.wmClass = cls.res_class;
+                        if (cls.res_name) XFree(cls.res_name);
+                        if (cls.res_class) XFree(cls.res_class);
+                    }
+                    unsigned char* pidProp = nullptr;
+                    if (XGetWindowProperty(dpy, w, XInternAtom(dpy, "_NET_WM_PID", False), 0, 1, False, XA_CARDINAL,
+                                           &actualType, &actualFormat, &nitems, &bytesAfter, &pidProp) == Success && pidProp) {
+                        if (nitems == 1) info.pid = static_cast<int>(*reinterpret_cast<unsigned long*>(pidProp));
+                        XFree(pidProp);
                     }
                 }
             }

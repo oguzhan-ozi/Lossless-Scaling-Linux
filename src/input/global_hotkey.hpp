@@ -4,6 +4,7 @@
 #include <QString>
 
 #include <atomic>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -40,11 +41,10 @@ signals:
 
 private:
     void listenLoop();
-    void tryPortalGlobalShortcuts();
 
+    mutable std::mutex m_bindingMutex; // the UI thread rebinds while listenLoop reads
     HotkeyBinding m_binding;
     std::atomic<bool> m_running{false};
-    std::atomic<bool> m_reloadBinding{false};
     std::thread m_thread;
 };
 

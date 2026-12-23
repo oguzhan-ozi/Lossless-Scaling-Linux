@@ -1,6 +1,7 @@
 #pragma once
 
 #include "capture/capture_backend.hpp"
+#include "capture/session_closed_relay.hpp"
 
 #include <QDBusConnection>
 #include <QString>
@@ -42,6 +43,7 @@ private:
     QString m_streamPath;
 
     std::atomic<bool> m_running{false};
+    SessionClosedRelay m_closedRelay{m_running};
     int m_queueTarget = 1;
 
     std::mutex m_frameMutex;

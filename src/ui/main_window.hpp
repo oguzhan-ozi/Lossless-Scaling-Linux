@@ -7,6 +7,7 @@
 #include "ui/profile_page.hpp"
 #include "ui/settings_page.hpp"
 
+#include <QElapsedTimer>
 #include <QLabel>
 #include <QListWidget>
 #include <QMainWindow>
@@ -14,6 +15,8 @@
 #include <QStackedWidget>
 #include <QSystemTrayIcon>
 #include <QTimer>
+
+#include <utility>
 
 namespace ls {
 
@@ -51,6 +54,8 @@ private:
     void retranslateUi();
     void updateReadyStatus();
     void startScalingSession();
+    void autoScaleTick();
+    void notifyProblem(const QString& text);
     void stopScalingSession();
     Profile activeProfile() const;
 
@@ -75,6 +80,14 @@ private:
 
     QTimer* m_countdownTimer = nullptr;
     int m_countdownRemaining = 0;
+
+    // Auto scale: a window is identified by id + pid, since X11 reuses ids after a game restarts
+    using WindowKey = std::pair<unsigned long, int>;
+    QTimer* m_autoTimer = nullptr;
+    WindowKey m_autoPending{};
+    WindowKey m_autoDone{}; // last window scaled; not scaled again by itself after the user stops it
+    QElapsedTimer m_autoSince;
+    bool m_starting = false;
 
     GlobalHotkey m_hotkey;
     ScalingSession m_session;

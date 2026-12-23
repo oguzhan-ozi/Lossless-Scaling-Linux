@@ -28,10 +28,13 @@ struct ActiveWindowInfo {
     int y = 0;
     int width = 0;
     int height = 0;
+    int pid = 0; // from _NET_WM_PID, 0 if unknown
 };
 
 class DisplayInfo {
 public:
+    // Xlib's default handler exits the whole process, e.g. when a window we look at closes in between two calls
+    static void installX11ErrorHandler();
     static std::vector<std::string> enumerateGpus();
     static std::vector<DisplayMonitor> enumerateMonitors();
     static DisplayMonitor pickTargetMonitor(const std::string& preferredConnector);

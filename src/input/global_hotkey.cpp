@@ -3,15 +3,12 @@
 #include <libevdev/libevdev.h>
 #include <linux/input-event-codes.h>
 
-#include <QDBusConnection>
-#include <QDBusInterface>
-#include <QDBusObjectPath>
-#include <QDBusReply>
 #include <QStringList>
 
 #include <dirent.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/inotify.h>
 #include <unistd.h>
 
 #include <chrono>
@@ -138,11 +135,12 @@ GlobalHotkey::~GlobalHotkey() {
 }
 
 void GlobalHotkey::setHotkey(const QString& combo) {
+    std::lock_guard<std::mutex> lk(m_bindingMutex);
     m_binding = HotkeyBinding::parse(combo);
-    m_reloadBinding.store(true);
 }
 
 QString GlobalHotkey::hotkey() const {
+    std::lock_guard<std::mutex> lk(m_bindingMutex);
     return m_binding.text;
 }
 
@@ -170,14 +168,10 @@ void GlobalHotkey::stop() {
 
 void GlobalHotkey::listenLoop() {
     auto handles = openKeyboardDevices();
-    if (handles.empty()) {
-        // Fallback: Portal GlobalShortcuts check (best-effort)
-        tryPortalGlobalShortcuts();
-        while (m_running.load()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(200));
-        }
-        return;
-    }
+    // Hotplug: udev creates the node first and grants access a moment later (IN_ATTRIB)
+    const int ino = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (ino >= 0) ::inotify_add_watch(ino, "/dev/input", IN_CREATE | IN_ATTRIB | IN_DELETE);
+    bool rescan = false;
 
     bool lCtrl = false, rCtrl = false;
     bool lAlt = false, rAlt = false;
@@ -186,19 +180,40 @@ void GlobalHotkey::listenLoop() {
     auto lastFire = std::chrono::steady_clock::now() - std::chrono::seconds(2);
 
     while (m_running.load()) {
+        if (rescan) {
+            rescan = false;
+            std::this_thread::sleep_for(std::chrono::milliseconds(300)); // one plug causes a burst of events
+            char buf[4096];
+            while (ino >= 0 && ::read(ino, buf, sizeof(buf)) > 0) {}
+            closeKeyboardDevices(handles);
+            handles = openKeyboardDevices();
+            lCtrl = rCtrl = lAlt = rAlt = lShift = rShift = lSuper = rSuper = false;
+        }
+
         std::vector<pollfd> pfds(handles.size());
         for (size_t i = 0; i < handles.size(); ++i) {
             pfds[i].fd = handles[i].fd;
             pfds[i].events = POLLIN;
             pfds[i].revents = 0;
         }
+        pfds.push_back({ino, POLLIN, 0}); // poll ignores it if inotify is unavailable (fd -1)
 
         int ret = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 150);
         if (ret <= 0) continue;
 
-        const HotkeyBinding bind = m_binding;
+        if (pfds.back().revents) rescan = true;
+
+        HotkeyBinding bind;
+        {
+            std::lock_guard<std::mutex> lk(m_bindingMutex);
+            bind = m_binding;
+        }
 
         for (size_t i = 0; i < handles.size(); ++i) {
+            if (pfds[i].revents & (POLLERR | POLLHUP | POLLNVAL)) { // unplugged: poll would return at once forever
+                rescan = true;
+                continue;
+            }
             if (!(pfds[i].revents & POLLIN)) continue;
             struct input_event ev{};
             int rc = 0;
@@ -236,12 +251,7 @@ void GlobalHotkey::listenLoop() {
     }
 
     closeKeyboardDevices(handles);
-}
-
-void GlobalHotkey::tryPortalGlobalShortcuts() {
-    QDBusInterface gs("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-                      "org.freedesktop.portal.GlobalShortcuts", QDBusConnection::sessionBus());
-    Q_UNUSED(gs);
+    if (ino >= 0) ::close(ino);
 }
 
 } // namespace ls

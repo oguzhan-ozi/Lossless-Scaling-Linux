@@ -38,6 +38,11 @@ ProfileDialog::ProfileDialog(const Profile& initial, bool editMode, QWidget* par
     m_autoScale->setChecked(initial.autoScale, false);
     v->addWidget(new FluentRow(I18n::tr("AutoScale"), m_autoScale, this));
 
+    auto* hint = new QLabel(I18n::tr("AutoScaleHint"), this);
+    hint->setObjectName("StatusLabel");
+    hint->setWordWrap(true);
+    v->addWidget(hint);
+
     m_delaySpin = makeFluentSpin(0, 30, initial.delaySeconds, this);
     v->addWidget(new FluentRow(I18n::tr("Delay"), m_delaySpin, this));
 

@@ -67,6 +67,7 @@ set(SOURCES
     src/engine/scaler_pipeline.cpp
     src/engine/overlay_window.cpp
     src/engine/scaling_session.cpp
+    src/capture/session_closed_relay.hpp
     src/capture/mutter_screencast.cpp
     src/capture/portal_screencast.cpp
     src/capture/x11_capture.cpp

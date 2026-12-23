@@ -9,37 +9,25 @@ CursorController::~CursorController() {
     restore();
 }
 
-void CursorController::apply(bool hideCursor, bool clipCursor, int rx, int ry, int rw, int rh) {
-    (void)rx; (void)ry; (void)rw; (void)rh;
-    if (hideCursor && !m_hidden) {
-        Display* dpy = XOpenDisplay(nullptr);
-        if (dpy) {
-            int evBase = 0, errBase = 0;
-            if (XFixesQueryExtension(dpy, &evBase, &errBase)) {
-                XFixesHideCursor(dpy, DefaultRootWindow(dpy));
-                XFlush(dpy);
-                m_hidden = true;
-            }
-            XCloseDisplay(dpy);
-        }
+void CursorController::hide() {
+    if (m_display) return;
+    Display* dpy = XOpenDisplay(nullptr);
+    if (!dpy) return;
+    int evBase = 0, errBase = 0;
+    int major = 4, minor = 0; // HideCursor needs XFixes 4, and the server rejects requests above the negotiated version
+    if (!XFixesQueryExtension(dpy, &evBase, &errBase) || !XFixesQueryVersion(dpy, &major, &minor) || major < 4) {
+        XCloseDisplay(dpy);
+        return;
     }
-    m_clipped = clipCursor;
+    XFixesHideCursor(dpy, DefaultRootWindow(dpy));
+    XSync(dpy, False);
+    m_display = dpy;
 }
 
 void CursorController::restore() {
-    if (m_hidden) {
-        Display* dpy = XOpenDisplay(nullptr);
-        if (dpy) {
-            int evBase = 0, errBase = 0;
-            if (XFixesQueryExtension(dpy, &evBase, &errBase)) {
-                XFixesShowCursor(dpy, DefaultRootWindow(dpy));
-                XFlush(dpy);
-            }
-            XCloseDisplay(dpy);
-        }
-        m_hidden = false;
-    }
-    m_clipped = false;
+    if (!m_display) return;
+    XCloseDisplay(static_cast<Display*>(m_display));
+    m_display = nullptr;
 }
 
 } // namespace ls

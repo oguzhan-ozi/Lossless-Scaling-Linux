@@ -6,6 +6,8 @@
 
 namespace ls {
 
+// clipCursor, adjustCursorSpeed, vrs, resizeBeforeScaling, hdrSupport, gsyncSupport and multiDisplayMode are not
+// implemented and maxFrameLatency hardly matters, so the UI does not offer them; they only survive load/save.
 struct Profile {
     QString name = "Default";
     QString filters;          // comma-separated window titles / process names
@@ -62,6 +64,9 @@ struct Profile {
     // Behavior
     bool multiDisplayMode = false;
 };
+
+// First auto-scale profile with a filter contained in one of the window's names (title, class, process), or -1
+int findAutoScaleProfile(const std::vector<Profile>& profiles, const QStringList& windowNames);
 
 struct AppConfig {
     QString dllPath;

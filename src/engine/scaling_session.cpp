@@ -15,6 +15,9 @@
 #include <cstring>
 #include <thread>
 
+#include <QDBusConnection>
+#include <QDBusConnectionInterface>
+
 namespace ls {
 
 ScalingSession::ScalingSession(QObject* parent) : QObject(parent) {}
@@ -50,9 +53,17 @@ bool ScalingSession::start(const AppConfig& cfg, const Profile& profile, std::st
     }
 
     std::string capErr;
-    if (!m_capture->start(true, monConn, includeCursor, profile.queueTarget, &capErr)) {
-        // Fallback chain: Mutter -> X11
-        if (profile.captureApi != "X11") {
+    bool capOk = m_capture->start(true, monConn, includeCursor, profile.queueTarget, &capErr);
+    // Wayland desktops other than GNOME: only the portal can see native Wayland windows
+    auto* dbus = QDBusConnection::sessionBus().interface();
+    if (!capOk && profile.captureApi == "PipeWire" && qgetenv("XDG_SESSION_TYPE") == "wayland" && dbus &&
+        !dbus->isServiceRegistered("org.gnome.Mutter.ScreenCast")) {
+        m_capture = std::make_unique<PortalScreenCast>();
+        capOk = m_capture->start(true, monConn, includeCursor, profile.queueTarget, &capErr);
+    }
+    if (!capOk) {
+        // Last resort: X11, unless the user dismissed the portal's window picker
+        if (profile.captureApi != "X11" && capErr != PortalScreenCast::kCancelled) {
             m_capture = std::make_unique<X11Capture>();
             std::string x11Err;
             if (!m_capture->start(true, monConn, includeCursor, profile.queueTarget, &x11Err)) {
@@ -105,7 +116,7 @@ void ScalingSession::renderLoop() {
     uint64_t lastSeq = 0;
     auto waitStart = Clock::now();
     while (m_running.load() && !m_capture->acquireLatestFrame(frame, lastSeq)) {
-        if (Clock::now() - waitStart > std::chrono::seconds(3)) {
+        if (!m_capture->isRunning() || Clock::now() - waitStart > std::chrono::seconds(3)) {
             m_running.store(false);
             emit sessionStopped("Timed out waiting for captured window frames");
             return;
@@ -274,7 +285,7 @@ void ScalingSession::renderLoop() {
 
     m_capture->setDirectRing(directSlots.data(), kDirectSlots);
 
-    m_cursor.apply(m_profile.hideCursor, m_profile.clipCursor, mon.x11X, mon.x11Y, mon.x11Width, mon.x11Height);
+    if (m_profile.hideCursor) m_cursor.hide();
 
     emit statusUpdated(QString("Resolution: %1x%2 -> %3x%4 (%5)")
                            .arg(curW).arg(curH).arg(mon.width).arg(mon.height)
@@ -409,11 +420,15 @@ void ScalingSession::renderLoop() {
         1.0 / (std::abs(targetHz - mon.refreshHz) < 0.002 * mon.refreshHz ? mon.refreshHz : targetHz));
     // Output faster than the panel refresh is dropped or tears. 60.0 is also DisplayInfo's
     // fallback when detection fails, so only cap on a detected high-refresh panel.
-    const auto minOutDt = std::chrono::duration<double>(mon.refreshHz > 60.5 ? 1.0 / mon.refreshHz : 0.0);
+    // Vsync 1/2 and 1/3 cap the output at that fraction of the refresh rate.
+    const int vsyncDiv = m_profile.syncMode == "Vsync 1/2" ? 2 : (m_profile.syncMode == "Vsync 1/3" ? 3 : 1);
+    const auto minOutDt = std::chrono::duration<double>(
+        (vsyncDiv > 1 || mon.refreshHz > 60.5) ? vsyncDiv / mon.refreshHz : 0.0);
     auto nextPresent = Clock::now();
 
     double displayPhase = 1.0;
     bool heldStatic = true;
+    bool staticShown = false; // the final real frame of a static scene is on screen; nothing to redraw
     bool pendingPush = false;
 
     bool canBypassScaler = (m_profile.scalingType == "Off") &&
@@ -493,6 +508,14 @@ void ScalingSession::renderLoop() {
 
     while (m_running.load()) {
         m_overlay.pumpEvents();
+        if (!m_capture->isRunning()) { // captured window closed
+            m_running.store(false);
+            emit sessionStopped(QString());
+            break;
+        }
+        if (!useFg && vsyncDiv > 1 && Clock::now() < nextPresent) {
+            std::this_thread::sleep_until(nextPresent);
+        }
 
         FrameView pollView{};
         bool gotFrame = false;
@@ -566,6 +589,8 @@ void ScalingSession::renderLoop() {
                         activeView = pollView;
                     }
                     handleResizeOrFormat(activeView);
+                    const auto step = std::chrono::duration_cast<Clock::duration>(minOutDt);
+                    nextPresent = std::max(nextPresent, now - step) + step;
                     presentAsync(true, false, 0.0f);
                     pendingPush = false;
                 }
@@ -586,7 +611,12 @@ void ScalingSession::renderLoop() {
 
             const int qTarget = std::clamp(m_profile.queueTarget, 0, 2);
 
-            if (now >= nextPresent) {
+            if (staticShown && heldStatic && queueCount == 0) {
+                // Paused video or menu: the overlay already shows this frame, so leave the GPU idle until a new one lands
+                m_capture->waitForFrame(lastSeq, now + std::chrono::milliseconds(50));
+                lastTickTime = nextPresent = Clock::now();
+                lastPresentTime = {}; // the pause is not a stutter
+            } else if (now >= nextPresent) {
                 const double tickDt = std::clamp(std::chrono::duration<double>(now - lastTickTime).count(), 0.0, 0.1);
                 lastTickTime = now;
                 bool showPrevReal = false;
@@ -654,6 +684,7 @@ void ScalingSession::renderLoop() {
                     presentAsync(pendingPush, canInterp, t);
                     pendingPush = false;
                 }
+                staticShown = heldStatic;
 
                 nextPresent += std::chrono::duration_cast<Clock::duration>(stepOutDt);
                 const auto afterPresent = Clock::now();
@@ -671,6 +702,7 @@ void ScalingSession::renderLoop() {
         const auto fpsNow = Clock::now();
         const double sec = std::chrono::duration<double>(fpsNow - fpsTimer).count();
         if (sec >= 1.0) {
+            staticShown = false; // redraw a static scene once per second to keep the FPS HUD current
             capFps = static_cast<int>(std::lround(capCount / sec));
             outFps = static_cast<int>(std::lround(outCount / sec));
             capCount = 0;

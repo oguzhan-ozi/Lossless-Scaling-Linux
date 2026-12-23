@@ -78,7 +78,11 @@ void X11Capture::captureLoop() {
 
     while (m_running.load()) {
         XWindowAttributes attrs{};
-        if (!XGetWindowAttributes(dpy, win, &attrs) || attrs.width <= 0 || attrs.height <= 0) {
+        if (!XGetWindowAttributes(dpy, win, &attrs)) { // captured window was closed
+            m_running.store(false);
+            break;
+        }
+        if (attrs.width <= 0 || attrs.height <= 0) {
             std::this_thread::sleep_for(std::chrono::milliseconds(16));
             continue;
         }

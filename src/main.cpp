@@ -249,6 +249,21 @@ int runTestHotkeys() {
     return (!devs.empty() && b.ctrl && b.alt && b.keyCode == 31) ? 0 : 1;
 }
 
+int runTestAutoScale() {
+    std::vector<ls::Profile> p(4);
+    p[0].filters = "eldenring";                       // auto-scale off: never matches
+    p[1].autoScale = true;                            // no filter: must not match everything
+    p[2].autoScale = true; p[2].filters = " , EldenRing ,steam_app_42";
+    p[3].autoScale = true; p[3].filters = "elden";
+    const bool ok = ls::findAutoScaleProfile(p, {"ELDEN RING", "steam_app_1", "eldenring.exe"}) == 2 &&
+                    ls::findAutoScaleProfile(p, {"", "steam_app_42", ""}) == 2 &&
+                    ls::findAutoScaleProfile(p, {"Elden Lord", "", ""}) == 3 &&
+                    ls::findAutoScaleProfile(p, {"Firefox", "", ""}) == -1 &&
+                    ls::findAutoScaleProfile(p, {}) == -1;
+    std::cout << "[test-autoscale] " << (ok ? "PASS" : "FAIL") << "\n";
+    return ok ? 0 : 1;
+}
+
 int runTestMonitors() {
     using namespace ls;
     const auto mons = DisplayInfo::enumerateMonitors();
@@ -434,6 +449,7 @@ int main(int argc, char* argv[]) {
     bool testCapture = false;
     bool testHotkeys = false;
     bool testMonitors = false;
+    bool testAutoScale = false;
     int testSessionSec = 0;
     int testContentFps = 0;
     bool startMinimized = false;
@@ -456,6 +472,8 @@ int main(int argc, char* argv[]) {
             testHotkeys = true;
         } else if (arg == "--test-monitors") {
             testMonitors = true;
+        } else if (arg == "--test-autoscale") {
+            testAutoScale = true;
         } else if (arg == "--test-session") {
             testSessionSec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::atoi(argv[++i]) : 3;
         } else if (arg == "--bench-content" && i + 1 < argc) {
@@ -474,11 +492,15 @@ int main(int argc, char* argv[]) {
     if (!testLsfgPath.empty()) {
         return runTestLsfg(testLsfgPath);
     }
+    if (testAutoScale) {
+        return runTestAutoScale();
+    }
     if (testHotkeys) {
         return runTestHotkeys();
     }
 
     QApplication app(argc, argv);
+    ls::DisplayInfo::installX11ErrorHandler();
     app.setApplicationName("Lossless Scaling Linux");
     app.setApplicationVersion(APP_VERSION);
     app.setDesktopFileName("lossless-scaling-linux");

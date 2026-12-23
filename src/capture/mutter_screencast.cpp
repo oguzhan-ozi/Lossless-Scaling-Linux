@@ -106,7 +106,7 @@ void cbStateChanged(void* userdata, enum pw_stream_state oldState, enum pw_strea
     Q_UNUSED(oldState);
     Q_UNUSED(error);
     auto* ctx = static_cast<StreamCallbackCtx*>(userdata);
-    if (state == PW_STREAM_STATE_ERROR) {
+    if (state == PW_STREAM_STATE_ERROR || state == PW_STREAM_STATE_UNCONNECTED) {
         ctx->owner->onStreamClosed();
     }
 }
@@ -426,6 +426,8 @@ bool MutterScreenCast::start(bool windowMode, const std::string& monitorConnecto
 
     QDBusInterface sessIface("org.gnome.Mutter.ScreenCast", m_sessionPath,
                              "org.gnome.Mutter.ScreenCast.Session", bus);
+    bus.connect("org.gnome.Mutter.ScreenCast", m_sessionPath, "org.gnome.Mutter.ScreenCast.Session", "Closed",
+                &m_closedRelay, SLOT(onClosed()));
     QVariantMap streamProps;
     streamProps["cursor-mode"] = QVariant::fromValue<uint>(includeCursor ? 1u : 0u);
 

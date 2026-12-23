@@ -108,11 +108,6 @@ const std::unordered_map<std::string, Entry>& dict() {
             "Factor", "Çarpan", "Facteur", "Factor",
             "Fator", "Faktor", "缩放系数", "倍率", "फ़ैक्टर"
         }},
-        {"ResizeBeforeScaling", {
-            "Resize before scaling", "Ölçekleme öncesi yeniden boyutlandır", "Redimensionner avant mise à l'échelle",
-            "Redimensionar antes de escalar", "Redimensionar antes de escalar", "Vor Skalierung anpassen",
-            "缩放前调整大小", "スケーリング前にリサイズ", "स्केलिंग से पहले रीसाइज़ करें"
-        }},
         {"Sharpness", {
             "Sharpness", "Keskinlik", "Netteté", "Nitidez",
             "Nitidez", "Schärfe", "锐度", "シャープネス", "शार्पनेस"
@@ -124,10 +119,6 @@ const std::unordered_map<std::string, Entry>& dict() {
         {"Size", {
             "Size", "Boyut", "Taille", "Tamaño",
             "Tamanho", "Größe", "大小", "サイズ", "आकार"
-        }},
-        {"VRS", {
-            "VRS", "VRS", "VRS", "VRS",
-            "VRS", "VRS", "VRS", "VRS", "VRS"
         }},
 
         {"Capture", {
@@ -172,18 +163,6 @@ const std::unordered_map<std::string, Entry>& dict() {
             "Vsync ⅓", "Vsync ⅓", "Vsync ⅓", "Vsync ⅓",
             "Vsync ⅓", "Vsync ⅓", "垂直同步 ⅓", "Vsync ⅓", "Vsync ⅓"
         }},
-        {"MaxFrameLatency", {
-            "Max frame latency", "Azami kare gecikmesi", "Latence d'image max", "Latencia máxima",
-            "Latência máx. de quadro", "Max. Bildlatenz", "最大帧延迟", "最大フレーム遅延", "अधिकतम फ़्रेम विलंब"
-        }},
-        {"HdrSupport", {
-            "HDR support", "HDR desteği", "Support HDR", "Soporte HDR",
-            "Suporte HDR", "HDR-Unterstützung", "HDR 支持", "HDR サポート", "HDR समर्थन"
-        }},
-        {"GsyncSupport", {
-            "G-Sync support", "G-Sync desteği", "Support G-Sync", "Soporte G-Sync",
-            "Suporte G-Sync", "G-Sync-Unterstützung", "G-Sync 支持", "G-Sync サポート", "G-Sync समर्थन"
-        }},
         {"DrawFps", {
             "Draw FPS", "FPS göstergesi", "Afficher les FPS", "Mostrar FPS",
             "Mostrar FPS", "FPS anzeigen", "显示 FPS", "FPS を表示", "FPS दिखाएं"
@@ -192,14 +171,6 @@ const std::unordered_map<std::string, Entry>& dict() {
         {"Cursor", {
             "Cursor", "İmleç", "Curseur", "Cursor",
             "Cursor", "Mauszeiger", "光标", "カーソル", "कर्सर"
-        }},
-        {"ClipCursor", {
-            "Clip cursor", "İmleci sınırla", "Confiner le curseur", "Limitar cursor",
-            "Limitar cursor", "Zeiger begrenzen", "限制光标", "カーソルを制限", "कर्सर सीमित करें"
-        }},
-        {"AdjustCursorSpeed", {
-            "Adjust cursor speed", "İmleci hıza uyarla", "Ajuster la vitesse", "Ajustar velocidad",
-            "Ajustar velocidade", "Zeigergeschwindigkeit anpassen", "调整光标速度", "カーソル速度を調整", "कर्सर गति समायोजित करें"
         }},
         {"HideCursor", {
             "Hide cursor", "İmleci gizle", "Masquer le curseur", "Ocultar cursor",
@@ -226,14 +197,6 @@ const std::unordered_map<std::string, Entry>& dict() {
         {"CropInput", {
             "Crop Input", "Görüntüyü Kırp", "Rogner l'entrée", "Recortar entrada",
             "Recortar entrada", "Eingang zuschneiden", "裁剪输入", "入力の切り抜き", "इनपुट क्रॉप करें"
-        }},
-        {"Behavior", {
-            "Behavior", "Davranış", "Comportement", "Comportamiento",
-            "Comportamento", "Verhalten", "行为", "動作", "व्यवहार"
-        }},
-        {"MultiDisplayMode", {
-            "Multi-display mode", "Çoklu ekran modu", "Mode multi-écrans", "Modo multipantalla",
-            "Modo multitela", "Multi-Monitor-Modus", "多显示器模式", "マルチディスプレイ", "मल्टी-डिस्प्ले मोड"
         }},
 
         {"NewProfile", {
@@ -364,6 +327,29 @@ const std::unordered_map<std::string, Entry>& dict() {
         {"Developer", {
             "Developer", "Geliştirici", "Développeur", "Desarrollador",
             "Desenvolvedor", "Entwickler", "开发者", "開発者", "डेवलपर"
+        }},
+        {"Show", {
+            "Show", "Göster", "Afficher", "Mostrar",
+            "Mostrar", "Anzeigen", "显示", "表示", "दिखाएं"
+        }},
+        {"StartFailed", {
+            "Could not start: %1", "Başlatılamadı: %1", "Échec du démarrage : %1", "No se pudo iniciar: %1",
+            "Não foi possível iniciar: %1", "Start fehlgeschlagen: %1", "启动失败：%1", "開始できませんでした: %1", "शुरू नहीं हो सका: %1"
+        }},
+        {"SessionError", {
+            "Scaling stopped: %1", "Ölçekleme durdu: %1", "Mise à l'échelle arrêtée : %1", "Escalado detenido: %1",
+            "Escala interrompida: %1", "Skalierung beendet: %1", "缩放已停止：%1", "スケーリングが停止しました: %1", "स्केलिंग रुक गई: %1"
+        }},
+        {"AutoScaleHint", {
+            "Starts when the focused window's title, class or process contains a filter. X11/XWayland windows only (most Proton games).",
+            "Odaktaki pencerenin başlığı, sınıfı veya işlem adı bir filtreyi içerdiğinde başlar. Yalnızca X11/XWayland pencereleri (çoğu Proton oyunu).",
+            "Démarre quand le titre, la classe ou le processus de la fenêtre active contient un filtre. Fenêtres X11/XWayland uniquement (la plupart des jeux Proton).",
+            "Se inicia cuando el título, la clase o el proceso de la ventana activa contiene un filtro. Solo ventanas X11/XWayland (la mayoría de juegos Proton).",
+            "Inicia quando o título, a classe ou o processo da janela ativa contém um filtro. Apenas janelas X11/XWayland (a maioria dos jogos Proton).",
+            "Startet, wenn Titel, Klasse oder Prozess des aktiven Fensters einen Filter enthält. Nur X11/XWayland-Fenster (die meisten Proton-Spiele).",
+            "当活动窗口的标题、类名或进程名包含过滤器时启动。仅支持 X11/XWayland 窗口（大多数 Proton 游戏）。",
+            "アクティブウィンドウのタイトル、クラス、プロセス名がフィルターを含むと開始します。X11/XWayland ウィンドウのみ（ほとんどの Proton ゲーム）。",
+            "जब सक्रिय विंडो के शीर्षक, क्लास या प्रोसेस में फ़िल्टर हो तब शुरू होता है। केवल X11/XWayland विंडो (अधिकांश Proton गेम)।"
         }},
         {"Exit", {
             "Exit", "Çıkış", "Quitter", "Salir",

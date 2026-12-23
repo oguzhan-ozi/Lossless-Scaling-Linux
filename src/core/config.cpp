@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTextStream>
 
@@ -118,6 +119,20 @@ Profile profileFromJson(const QJsonObject& o) {
 }
 
 } // namespace
+
+int findAutoScaleProfile(const std::vector<Profile>& profiles, const QStringList& windowNames) {
+    for (size_t i = 0; i < profiles.size(); ++i) {
+        if (!profiles[i].autoScale) continue;
+        for (const QString& part : profiles[i].filters.split(',')) {
+            const QString filter = part.trimmed();
+            if (filter.isEmpty()) continue;
+            for (const QString& name : windowNames) {
+                if (name.contains(filter, Qt::CaseInsensitive)) return static_cast<int>(i);
+            }
+        }
+    }
+    return -1;
+}
 
 QString ConfigManager::configDir() {
     return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + "/lossless-scaling-linux";
@@ -295,12 +310,12 @@ bool ConfigManager::save(const AppConfig& cfg) {
     }
     o["profiles"] = arr;
 
-    QFile f(configFilePath());
-    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+    QSaveFile f(configFilePath()); // replaces the file only once fully written, so profiles survive a crash
+    if (!f.open(QIODevice::WriteOnly)) {
         return false;
     }
     f.write(QJsonDocument(o).toJson(QJsonDocument::Indented));
-    return true;
+    return f.commit();
 }
 
 bool ConfigManager::exportToLsfgVkToml(const AppConfig& cfg, const Profile& activeProfile) {

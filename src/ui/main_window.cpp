@@ -8,6 +8,10 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCall>
+#include <QFile>
 #include <QHBoxLayout>
 #include <QMenu>
 #include <QMessageBox>
@@ -66,11 +70,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         m_statusLabel->setText(text);
     }, Qt::QueuedConnection);
     connect(&m_session, &ScalingSession::sessionStopped, this, [this](const QString& err) {
+        if (m_session.isRunning()) return; // queued by an earlier session; a new one has started since
         stopScalingSession();
-        if (!err.isEmpty()) {
-            m_statusLabel->setText("Error: " + err);
-        }
+        if (!err.isEmpty()) notifyProblem(I18n::tr("SessionError").arg(err));
     }, Qt::QueuedConnection);
+
+    m_autoTimer = new QTimer(this);
+    connect(m_autoTimer, &QTimer::timeout, this, &MainWindow::autoScaleTick);
+    m_autoTimer->start(1000);
 
     retranslateUi();
     updateReadyStatus();
@@ -219,7 +226,7 @@ void MainWindow::setupTray() {
     auto* menu = new QMenu(this);
     auto* toggleAct = menu->addAction(I18n::tr("Scale"));
     connect(toggleAct, &QAction::triggered, this, &MainWindow::toggleScalingImmediate);
-    auto* showAct = menu->addAction("Show");
+    auto* showAct = menu->addAction(I18n::tr("Show"));
     connect(showAct, &QAction::triggered, this, [this]() {
         showNormal();
         raise();
@@ -390,6 +397,7 @@ void MainWindow::onScaleButtonClicked() {
 }
 
 void MainWindow::startCountdownOrStop() {
+    if (m_starting) return;
     if (m_session.isRunning()) {
         stopScalingSession();
         return;
@@ -436,6 +444,7 @@ void MainWindow::applyLanguageOverride(const QString& lang) {
 }
 
 void MainWindow::toggleScalingImmediate() {
+    if (m_starting) return;
     if (m_countdownRemaining > 0) {
         m_countdownTimer->stop();
         m_countdownRemaining = 0;
@@ -447,14 +456,65 @@ void MainWindow::toggleScalingImmediate() {
     }
 }
 
+// Shown in the status bar, and as a desktop notification when the user is not looking at this window
+void MainWindow::notifyProblem(const QString& text) {
+    m_statusLabel->setText(text);
+    if (isActiveWindow()) return;
+    QDBusMessage msg = QDBusMessage::createMethodCall("org.freedesktop.Notifications", "/org/freedesktop/Notifications",
+                                                      "org.freedesktop.Notifications", "Notify");
+    msg << "Lossless Scaling" << 0u << "lossless-scaling-linux" << "Lossless Scaling" << text
+        << QStringList{} << QVariantMap{} << -1;
+    QDBusConnection::sessionBus().asyncCall(msg);
+}
+
+// shortcut: only sees X11/XWayland windows (most Proton games); GNOME offers apps no way to query the focused
+// native Wayland window, add a backend per compositor if that is needed.
+void MainWindow::autoScaleTick() {
+    if (m_starting || m_session.isRunning() || m_countdownRemaining > 0) return;
+    if (std::none_of(m_cfg.profiles.begin(), m_cfg.profiles.end(),
+                     [](const Profile& p) { return p.autoScale && !p.filters.isEmpty(); })) return;
+
+    const ActiveWindowInfo win = DisplayInfo::queryActiveX11Window();
+    const WindowKey key{win.x11Window, win.pid};
+    if (win.x11Window == 0 || win.pid == QCoreApplication::applicationPid() || key == m_autoDone) {
+        m_autoPending = {};
+        return;
+    }
+    QFile cmdline(QString("/proc/%1/cmdline").arg(win.pid));
+    QString process;
+    if (cmdline.open(QIODevice::ReadOnly)) {
+        const QString exe = QString::fromLocal8Bit(cmdline.readAll().split('\0').first());
+        process = exe.mid(std::max(exe.lastIndexOf('/'), exe.lastIndexOf('\\')) + 1); // Wine reports Z:\...\game.exe
+    }
+    const int idx = findAutoScaleProfile(
+        m_cfg.profiles, {QString::fromStdString(win.title), QString::fromStdString(win.wmClass), process});
+    if (idx < 0) {
+        m_autoPending = {};
+        return;
+    }
+    if (key != m_autoPending) {
+        m_autoPending = key;
+        m_autoSince.start();
+    }
+    if (m_autoSince.elapsed() < m_cfg.profiles[idx].delaySeconds * 1000LL) return;
+    m_profileList->setCurrentRow(idx);
+    startScalingSession();
+}
+
 void MainWindow::startScalingSession() {
+    if (m_starting) return; // the portal's window picker runs an event loop inside start()
+    const ActiveWindowInfo win = DisplayInfo::queryActiveX11Window();
+    m_autoDone = {win.x11Window, win.pid};
     std::string err;
     const Profile prof = activeProfile();
-    if (!m_session.start(m_cfg, prof, &err)) {
+    m_starting = true;
+    const bool started = m_session.start(m_cfg, prof, &err);
+    m_starting = false;
+    if (!started) {
         m_scaleBtn->setObjectName("AccentButton");
         m_scaleBtn->setText(I18n::tr("Scale"));
         m_scaleBtn->style()->polish(m_scaleBtn);
-        m_statusLabel->setText(QString("Start failed: %1").arg(QString::fromStdString(err)));
+        notifyProblem(I18n::tr("StartFailed").arg(QString::fromStdString(err)));
         return;
     }
     m_scaleBtn->setObjectName("AccentActiveButton");
@@ -464,9 +524,7 @@ void MainWindow::startScalingSession() {
 }
 
 void MainWindow::stopScalingSession() {
-    if (m_session.isRunning()) {
-        m_session.stop();
-    }
+    m_session.stop(); // also after a failed session, whose overlay and threads are still around
     m_scaleBtn->setObjectName("AccentButton");
     m_scaleBtn->setText(I18n::tr("Scale"));
     m_scaleBtn->style()->polish(m_scaleBtn);

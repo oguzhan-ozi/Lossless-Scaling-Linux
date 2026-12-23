@@ -62,12 +62,8 @@ private:
 
     // Cursor
     FluentCard* m_curCard = nullptr;
-    FluentRow* m_clipRow = nullptr;
-    FluentRow* m_adjustRow = nullptr;
     FluentRow* m_hideRow = nullptr;
     FluentRow* m_scaleCurRow = nullptr;
-    FluentToggleSwitch* m_clipCursor = nullptr;
-    FluentToggleSwitch* m_adjustCursor = nullptr;
     FluentToggleSwitch* m_hideCursor = nullptr;
     FluentToggleSwitch* m_scaleCursor = nullptr;
 
@@ -82,33 +78,23 @@ private:
     FluentRow* m_scLs1PerfRow = nullptr;
     FluentRow* m_scFsrOptRow = nullptr;
     FluentRow* m_scAnimeSizeRow = nullptr;
-    FluentRow* m_scVrsRow = nullptr;
     FluentRow* m_scModeRow = nullptr;
     FluentRow* m_scFitRow = nullptr;
     FluentRow* m_scFactorRow = nullptr;
-    FluentRow* m_scResizeRow = nullptr;
     QComboBox* m_scType = nullptr;
     FluentSlider* m_scSharpness = nullptr;
     FluentToggleSwitch* m_scLs1Perf = nullptr;
     FluentToggleSwitch* m_scFsrOpt = nullptr;
     QComboBox* m_scAnimeSize = nullptr;
-    FluentToggleSwitch* m_scVrs = nullptr;
     QComboBox* m_scMode = nullptr;
     QComboBox* m_scFit = nullptr;
     QDoubleSpinBox* m_scFactor = nullptr;
-    FluentToggleSwitch* m_scResizeBefore = nullptr;
 
     // Rendering
     FluentCard* m_renCard = nullptr;
     FluentRow* m_syncRow = nullptr;
-    FluentRow* m_latRow = nullptr;
-    FluentRow* m_hdrRow = nullptr;
-    FluentRow* m_gsyncRow = nullptr;
     FluentRow* m_fpsRow = nullptr;
     QComboBox* m_syncMode = nullptr;
-    QSpinBox* m_maxLatency = nullptr;
-    FluentToggleSwitch* m_hdr = nullptr;
-    FluentToggleSwitch* m_gsync = nullptr;
     FluentToggleSwitch* m_drawFps = nullptr;
 
     // GPU & Display
@@ -117,11 +103,6 @@ private:
     FluentRow* m_dispRow = nullptr;
     QComboBox* m_gpuCombo = nullptr;
     QComboBox* m_dispCombo = nullptr;
-
-    // Behavior
-    FluentCard* m_behCard = nullptr;
-    FluentRow* m_multiDispRow = nullptr;
-    FluentToggleSwitch* m_multiDisp = nullptr;
 };
 
 } // namespace ls

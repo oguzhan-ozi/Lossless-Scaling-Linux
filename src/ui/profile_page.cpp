@@ -90,16 +90,10 @@ void ProfilePage::buildUi() {
 
     // --- LEFT: Cursor ---
     m_curCard = new FluentCard("", viewport);
-    m_clipCursor = new FluentToggleSwitch(m_curCard);
-    m_adjustCursor = new FluentToggleSwitch(m_curCard);
     m_hideCursor = new FluentToggleSwitch(m_curCard);
     m_scaleCursor = new FluentToggleSwitch(m_curCard);
-    m_clipRow = new FluentRow("", m_clipCursor, m_curCard);
-    m_adjustRow = new FluentRow("", m_adjustCursor, m_curCard);
     m_hideRow = new FluentRow("", m_hideCursor, m_curCard);
     m_scaleCurRow = new FluentRow("", m_scaleCursor, m_curCard);
-    m_curCard->addRow(m_clipRow);
-    m_curCard->addRow(m_adjustRow);
     m_curCard->addRow(m_hideRow);
     m_curCard->addRow(m_scaleCurRow);
     leftCol->addWidget(m_curCard);
@@ -138,9 +132,6 @@ void ProfilePage::buildUi() {
     m_scAnimeSizeRow = new FluentRow("", m_scAnimeSize, m_scCard);
     m_scCard->addRow(m_scAnimeSizeRow);
 
-    m_scVrs = new FluentToggleSwitch(m_scCard);
-    m_scVrsRow = new FluentRow("", m_scVrs, m_scCard);
-    m_scCard->addRow(m_scVrsRow);
 
     m_scMode = makeFluentCombo({}, m_scCard);
     m_scMode->addItem("Auto", "Auto");
@@ -158,9 +149,6 @@ void ProfilePage::buildUi() {
     m_scFactorRow = new FluentRow("", m_scFactor, m_scCard);
     m_scCard->addRow(m_scFactorRow);
 
-    m_scResizeBefore = new FluentToggleSwitch(m_scCard);
-    m_scResizeRow = new FluentRow("", m_scResizeBefore, m_scCard);
-    m_scCard->addRow(m_scResizeRow);
     rightCol->addWidget(m_scCard);
 
     // --- RIGHT: Rendering ---
@@ -174,18 +162,9 @@ void ProfilePage::buildUi() {
     m_syncRow = new FluentRow("", m_syncMode, m_renCard);
     m_renCard->addRow(m_syncRow);
 
-    m_maxLatency = makeFluentSpin(1, 10, 2, m_renCard);
-    m_latRow = new FluentRow("", m_maxLatency, m_renCard);
-    m_renCard->addRow(m_latRow);
 
-    m_hdr = new FluentToggleSwitch(m_renCard);
-    m_gsync = new FluentToggleSwitch(m_renCard);
     m_drawFps = new FluentToggleSwitch(m_renCard);
-    m_hdrRow = new FluentRow("", m_hdr, m_renCard);
-    m_gsyncRow = new FluentRow("", m_gsync, m_renCard);
     m_fpsRow = new FluentRow("", m_drawFps, m_renCard);
-    m_renCard->addRow(m_hdrRow);
-    m_renCard->addRow(m_gsyncRow);
     m_renCard->addRow(m_fpsRow);
     rightCol->addWidget(m_renCard);
 
@@ -202,12 +181,6 @@ void ProfilePage::buildUi() {
     m_gpuCard->addRow(m_dispRow);
     rightCol->addWidget(m_gpuCard);
 
-    // --- RIGHT: Behavior ---
-    m_behCard = new FluentCard("", viewport);
-    m_multiDisp = new FluentToggleSwitch(m_behCard);
-    m_multiDispRow = new FluentRow("", m_multiDisp, m_behCard);
-    m_behCard->addRow(m_multiDispRow);
-    rightCol->addWidget(m_behCard);
     rightCol->addStretch(1);
 
     cols->addLayout(leftCol, 1);
@@ -253,8 +226,6 @@ void ProfilePage::buildUi() {
     bindCombo(m_capApi);
     bindSpin(m_capQueue);
 
-    bindToggle(m_clipCursor);
-    bindToggle(m_adjustCursor);
     bindToggle(m_hideCursor);
     bindToggle(m_scaleCursor);
 
@@ -269,22 +240,16 @@ void ProfilePage::buildUi() {
     bindToggle(m_scLs1Perf);
     bindToggle(m_scFsrOpt);
     bindCombo(m_scAnimeSize);
-    bindToggle(m_scVrs);
     bindCombo(m_scMode);
     bindCombo(m_scFit);
     bindDoubleSpin(m_scFactor);
-    bindToggle(m_scResizeBefore);
 
     bindCombo(m_syncMode);
-    bindSpin(m_maxLatency);
-    bindToggle(m_hdr);
-    bindToggle(m_gsync);
     bindToggle(m_drawFps);
 
     bindCombo(m_gpuCombo);
     bindCombo(m_dispCombo);
 
-    bindToggle(m_multiDisp);
 }
 
 void ProfilePage::setComboByData(QComboBox* cb, const QString& data, const QString& fallback) {
@@ -309,8 +274,6 @@ void ProfilePage::loadProfile(const Profile& p) {
     setComboByData(m_capApi, p.captureApi, "PipeWire");
     m_capQueue->setValue(p.queueTarget);
 
-    m_clipCursor->setChecked(p.clipCursor, false);
-    m_adjustCursor->setChecked(p.adjustCursorSpeed, false);
     m_hideCursor->setChecked(p.hideCursor, false);
     m_scaleCursor->setChecked(p.scaleCursor, false);
 
@@ -321,22 +284,16 @@ void ProfilePage::loadProfile(const Profile& p) {
     m_scLs1Perf->setChecked(p.ls1Performance, false);
     m_scFsrOpt->setChecked(p.fsrOptimized, false);
     setComboByData(m_scAnimeSize, p.anime4kSize, "Medium");
-    m_scVrs->setChecked(p.vrs, false);
     setComboByData(m_scMode, p.scalingMode, "Auto");
     setComboByData(m_scFit, p.scalingFitMode, "Aspect ratio");
     m_scFactor->setValue(p.scaleFactor);
-    m_scResizeBefore->setChecked(p.resizeBeforeScaling, false);
 
     setComboByData(m_syncMode, p.syncMode, "Vsync");
-    m_maxLatency->setValue(p.maxFrameLatency);
-    m_hdr->setChecked(p.hdrSupport, false);
-    m_gsync->setChecked(p.gsyncSupport, false);
     m_drawFps->setChecked(p.drawFps, false);
 
     setComboByData(m_gpuCombo, p.preferredGpu, "Auto");
     setComboByData(m_dispCombo, p.outputDisplay, "Auto");
 
-    m_multiDisp->setChecked(p.multiDisplayMode, false);
 
     m_loading = false;
     updateVisibility();
@@ -387,13 +344,11 @@ void ProfilePage::updateVisibility() {
     m_scLs1PerfRow->setVisible(scType == "LS1");
     m_scFsrOptRow->setVisible(scType == "FSR");
     m_scAnimeSizeRow->setVisible(scType == "Anime4K");
-    m_scVrsRow->setVisible(scType == "Anime4K");
 
     const QString scMode = m_scMode->currentData().toString();
     const bool isCustom = (scMode == "Custom");
     m_scFitRow->setVisible(!isCustom);
     m_scFactorRow->setVisible(isCustom);
-    m_scResizeRow->setVisible(isCustom);
 }
 
 void ProfilePage::emitChange() {
@@ -407,8 +362,6 @@ void ProfilePage::emitChange() {
     m_profile.captureApi = m_capApi->currentData().toString();
     m_profile.queueTarget = m_capQueue->value();
 
-    m_profile.clipCursor = m_clipCursor->isChecked();
-    m_profile.adjustCursorSpeed = m_adjustCursor->isChecked();
     m_profile.hideCursor = m_hideCursor->isChecked();
     m_profile.scaleCursor = m_scaleCursor->isChecked();
 
@@ -422,21 +375,15 @@ void ProfilePage::emitChange() {
     m_profile.ls1Performance = m_scLs1Perf->isChecked();
     m_profile.fsrOptimized = m_scFsrOpt->isChecked();
     m_profile.anime4kSize = m_scAnimeSize->currentData().toString();
-    m_profile.vrs = m_scVrs->isChecked();
     m_profile.scalingMode = m_scMode->currentData().toString();
     m_profile.scalingFitMode = m_scFit->currentData().toString();
     m_profile.scaleFactor = m_scFactor->value();
-    m_profile.resizeBeforeScaling = m_scResizeBefore->isChecked();
 
     m_profile.syncMode = m_syncMode->currentData().toString();
-    m_profile.maxFrameLatency = m_maxLatency->value();
-    m_profile.hdrSupport = m_hdr->isChecked();
-    m_profile.gsyncSupport = m_gsync->isChecked();
     m_profile.drawFps = m_drawFps->isChecked();
 
     m_profile.preferredGpu = m_gpuCombo->currentData().toString();
     m_profile.outputDisplay = m_dispCombo->currentData().toString();
-    m_profile.multiDisplayMode = m_multiDisp->isChecked();
 
     emit profileModified(m_profile);
 }
@@ -461,8 +408,6 @@ void ProfilePage::retranslate() {
     m_capQueueRow->setLabel(I18n::tr("QueueTarget"));
 
     m_curCard->setTitle(I18n::tr("Cursor"));
-    m_clipRow->setLabel(I18n::tr("ClipCursor"));
-    m_adjustRow->setLabel(I18n::tr("AdjustCursorSpeed"));
     m_hideRow->setLabel(I18n::tr("HideCursor"));
     m_scaleCurRow->setLabel(I18n::tr("ScaleCursor"));
 
@@ -474,11 +419,9 @@ void ProfilePage::retranslate() {
     m_scLs1PerfRow->setLabel(I18n::tr("Performance"));
     m_scFsrOptRow->setLabel(I18n::tr("OptimizedVersion"));
     m_scAnimeSizeRow->setLabel(I18n::tr("Size"));
-    m_scVrsRow->setLabel(I18n::tr("VRS"));
     m_scModeRow->setLabel(I18n::tr("Mode"));
     m_scFitRow->setLabel("");
     m_scFactorRow->setLabel(I18n::tr("Factor"));
-    m_scResizeRow->setLabel(I18n::tr("ResizeBeforeScaling"));
     m_scType->setItemText(0, I18n::tr("Off"));
     m_scMode->setItemText(0, I18n::tr("Auto"));
     m_scMode->setItemText(1, I18n::tr("Custom"));
@@ -487,9 +430,6 @@ void ProfilePage::retranslate() {
 
     m_renCard->setTitle(I18n::tr("Rendering"));
     m_syncRow->setLabel(I18n::tr("SyncMode"));
-    m_latRow->setLabel(I18n::tr("MaxFrameLatency"));
-    m_hdrRow->setLabel(I18n::tr("HdrSupport"));
-    m_gsyncRow->setLabel(I18n::tr("GsyncSupport"));
     m_fpsRow->setLabel(I18n::tr("DrawFps"));
     m_syncMode->setItemText(0, I18n::tr("SyncDefault"));
     m_syncMode->setItemText(1, I18n::tr("SyncOff"));
@@ -503,14 +443,11 @@ void ProfilePage::retranslate() {
     if (m_gpuCombo->count() > 0) m_gpuCombo->setItemText(0, I18n::tr("Auto"));
     if (m_dispCombo->count() > 0) m_dispCombo->setItemText(0, I18n::tr("Auto"));
 
-    m_behCard->setTitle(I18n::tr("Behavior"));
-    m_multiDispRow->setLabel(I18n::tr("MultiDisplayMode"));
 
     const QString onT = I18n::tr("On");
     const QString offT = I18n::tr("Off");
-    for (FluentToggleSwitch* sw : {m_fgPerf, m_clipCursor, m_adjustCursor, m_hideCursor, m_scaleCursor,
-                                   m_scLs1Perf, m_scFsrOpt, m_scVrs, m_scResizeBefore,
-                                   m_hdr, m_gsync, m_drawFps, m_multiDisp}) {
+    for (FluentToggleSwitch* sw : {m_fgPerf, m_hideCursor, m_scaleCursor,
+                                   m_scLs1Perf, m_scFsrOpt, m_drawFps}) {
         sw->setStateTexts(onT, offT);
     }
 
@@ -519,9 +456,8 @@ void ProfilePage::retranslate() {
 
 void ProfilePage::setLightTheme(bool light) {
     m_light = light;
-    for (FluentToggleSwitch* sw : {m_fgPerf, m_clipCursor, m_adjustCursor, m_hideCursor, m_scaleCursor,
-                                   m_scLs1Perf, m_scFsrOpt, m_scVrs, m_scResizeBefore,
-                                   m_hdr, m_gsync, m_drawFps, m_multiDisp}) {
+    for (FluentToggleSwitch* sw : {m_fgPerf, m_hideCursor, m_scaleCursor,
+                                   m_scLs1Perf, m_scFsrOpt, m_drawFps}) {
         sw->setLightTheme(light);
     }
     m_cropWidget->refreshIcon(light);
