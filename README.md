@@ -66,6 +66,8 @@ Dependencies: C++20 compiler, CMake ≥ 3.22, Ninja, `glslc`, Qt 6 (`Widgets`, `
 
 > Note: Global hotkey (`Ctrl+Alt+S`) uses `/dev/input/event*` via `libevdev`. Add your user to the `input` group (`sudo usermod -aG input $USER`, then re-login) if the hotkey does not trigger.
 
+> GNOME on Wayland does not tell apps where windows are. To draw frames exactly over windows that are not fullscreen, click **Install window position helper** at the bottom of the app, then log out and back in. It adds a small GNOME Shell extension; remove it any time in the Extensions app.
+
 ## How it works
 
 PipeWire delivers frames directly into a 7-slot mapped Vulkan staging ring with a cached-RAM duplicate filter so static frames skip PCIe copies. The GPU runs the LSFG 3.1 optical-flow and synthesis passes directly from `Lossless.dll` using FP16 acceleration and ReBAR VRAM constant buffers, then presents to a click-through, non-occluding overlay window with an integrated fragment-shader FPS HUD.

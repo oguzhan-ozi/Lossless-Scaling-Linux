@@ -49,7 +49,9 @@ bool ScalingSession::start(const AppConfig& cfg, const Profile& profile, std::st
     } else if (profile.captureApi == "X11") {
         m_capture = std::make_unique<X11Capture>();
     } else {
-        m_capture = std::make_unique<MutterScreenCast>();
+        auto mutter = std::make_unique<MutterScreenCast>();
+        mutter->setWindowId(m_tracker.start());
+        m_capture = std::move(mutter);
     }
 
     std::string capErr;
@@ -62,6 +64,7 @@ bool ScalingSession::start(const AppConfig& cfg, const Profile& profile, std::st
         capOk = m_capture->start(true, monConn, includeCursor, profile.queueTarget, &capErr);
     }
     if (!capOk) {
+        m_tracker.stop();
         // Last resort: X11, unless the user dismissed the portal's window picker
         if (profile.captureApi != "X11" && capErr != PortalScreenCast::kCancelled) {
             m_capture = std::make_unique<X11Capture>();
@@ -88,6 +91,7 @@ void ScalingSession::stop() {
     if (m_thread.joinable()) {
         m_thread.join();
     }
+    m_tracker.stop();
     m_cursor.restore();
     m_overlay.shutdown();
     m_scaler.shutdown();
@@ -125,7 +129,17 @@ void ScalingSession::renderLoop() {
     }
     if (!m_running.load()) return;
 
-    const DisplayMonitor mon = DisplayInfo::pickTargetMonitor(m_profile.outputDisplay.toStdString());
+    DisplayMonitor mon = DisplayInfo::pickTargetMonitor(m_profile.outputDisplay.toStdString());
+    if (m_tracker.active() && m_profile.outputDisplay == "Auto") { // the monitor the window is on, not the pointer
+        for (int i = 0; i < 100 && m_running.load() && m_tracker.placement().revision == 0; ++i) { // arrives right away
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        const WindowPlacement p = m_tracker.placement();
+        const int cx = p.x + p.width / 2, cy = p.y + p.height / 2;
+        for (const auto& m : DisplayInfo::enumerateMonitors()) {
+            if (cx >= m.x && cx < m.x + m.width / m.scale && cy >= m.y && cy < m.y + m.height / m.scale) mon = m;
+        }
+    }
     std::string err;
     if (!m_vk.init(m_profile.preferredGpu.toStdString(), m_appCfg.allowFp16, true, &err)) {
         m_running.store(false);
@@ -437,6 +451,33 @@ void ScalingSession::renderLoop() {
                            curW == static_cast<uint32_t>(mon.width) &&
                            curH == static_cast<uint32_t>(mon.height);
 
+    // Draws the window where it really is, so that clicks land on what is shown. Mutter's image is as large as the
+    // monitor with the window in its top left corner, so this only fits while the scaler keeps the size 1:1.
+    uint32_t placementRevision = 0;
+    bool placedInWindow = false;
+    auto updatePlacement = [&]() -> bool {
+        if (!m_tracker.active()) return false;
+        const WindowPlacement p = m_tracker.placement();
+        const bool sameSize = curW == static_cast<uint32_t>(mon.width) && curH == static_cast<uint32_t>(mon.height) &&
+                              m_profile.cropLeft == 0 && m_profile.cropTop == 0 &&
+                              m_profile.cropRight == 0 && m_profile.cropBottom == 0 &&
+                              (m_profile.scalingType == "Off" || m_profile.scalingMode != "Custom");
+        if (p.revision == placementRevision && sameSize == placedInWindow) return false;
+        placementRevision = p.revision;
+        placedInWindow = sameSize;
+        if (!p.visible) {
+            m_overlay.setPlacement({0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f});
+        } else if (!sameSize) {
+            m_overlay.setPlacement({0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 1.0f});
+        } else {
+            auto u = [&](int x) { return static_cast<float>(std::round((x - mon.x) * mon.scale) / mon.width); };
+            auto v = [&](int y) { return static_cast<float>(std::round((y - mon.y) * mon.scale) / mon.height); };
+            m_overlay.setPlacement({u(p.bufferX), v(p.bufferY)}, {u(p.x), v(p.y), u(p.x + p.width), v(p.y + p.height)});
+        }
+        return true;
+    };
+    if (m_tracker.active()) m_overlay.setPlacement({0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f}); // until the first placement
+
     auto handleResizeOrFormat = [&](const FrameView& fv) -> bool {
         if (fv.width == 0 || fv.height == 0 || fv.ptr == nullptr) return false;
         if (fv.width == curW && fv.height == curH && fv.isBgr == curBgr) return true;
@@ -512,6 +553,10 @@ void ScalingSession::renderLoop() {
             m_running.store(false);
             emit sessionStopped(QString());
             break;
+        }
+        if (updatePlacement()) {
+            staticShown = false;
+            if (!useFg) presentAsync(false, false, 0.0f);
         }
         if (!useFg && vsyncDiv > 1 && Clock::now() < nextPresent) {
             std::this_thread::sleep_until(nextPresent);

@@ -17,6 +17,7 @@ struct DisplayMonitor {
     int x11Width = 1920;
     int x11Height = 1080;
     double refreshHz = 60.0;
+    double scale = 1.0; // physical pixels per desktop unit; x and y are desktop units, width and height physical
     bool primary = false;
 };
 

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/config.hpp"
+#include "core/gnome_helper.hpp"
 #include "engine/scaling_session.hpp"
 #include "input/global_hotkey.hpp"
 #include "ui/manual_page.hpp"
@@ -58,6 +59,7 @@ private:
     void notifyProblem(const QString& text);
     void sendNotification(const QString& text);
     void checkForUpdate();
+    void installGnomeHelper();
     void onUpdateReply(const QByteArray& body);
     void stopScalingSession();
     Profile activeProfile() const;
@@ -76,6 +78,8 @@ private:
     QPushButton* m_scaleBtn = nullptr;
     QLabel* m_statusLabel = nullptr;
     QLabel* m_updateLabel = nullptr;
+    QLabel* m_helperLabel = nullptr;
+    GnomeHelper::State m_helperState = GnomeHelper::State::NotNeeded;
     QString m_updateVersion;
 
     QStackedWidget* m_stack = nullptr;

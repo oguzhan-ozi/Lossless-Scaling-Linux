@@ -3,4 +3,8 @@
     <file alias="icon32.png">icon32.png</file>
     <file alias="app_icon.png">app_icon.png</file>
   </qresource>
+  <qresource prefix="/gnome-extension">
+    <file alias="metadata.json">gnome-extension/metadata.json</file>
+    <file alias="extension.js">gnome-extension/extension.js</file>
+  </qresource>
 </RCC>

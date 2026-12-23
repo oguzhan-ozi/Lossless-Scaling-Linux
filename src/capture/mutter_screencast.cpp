@@ -433,6 +433,7 @@ bool MutterScreenCast::start(bool windowMode, const std::string& monitorConnecto
 
     QDBusReply<QDBusObjectPath> streamReply;
     if (windowMode) {
+        if (m_windowId) streamProps["window-id"] = QVariant::fromValue<qulonglong>(m_windowId);
         streamReply = sessIface.call("RecordWindow", streamProps);
     } else {
         QString conn = QString::fromStdString(monitorConnector);

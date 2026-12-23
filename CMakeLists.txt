@@ -62,12 +62,14 @@ set(SOURCES
     src/core/config.cpp
     src/core/i18n.cpp
     src/core/dll_loader.cpp
+    src/core/gnome_helper.cpp
     src/engine/vulkan_context.cpp
     src/engine/lsfg3_pipeline.cpp
     src/engine/scaler_pipeline.cpp
     src/engine/overlay_window.cpp
     src/engine/scaling_session.cpp
     src/capture/session_closed_relay.hpp
+    src/capture/window_tracker.cpp
     src/capture/mutter_screencast.cpp
     src/capture/portal_screencast.cpp
     src/capture/x11_capture.cpp

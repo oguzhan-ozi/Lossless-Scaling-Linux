@@ -64,6 +64,8 @@ cmake --build build -j$(nproc)
 
 > Not: Genel kısayol (`Ctrl+Alt+S`) `libevdev` üzerinden `/dev/input/event*` kullanır. Çalışmazsa kullanıcınızı `input` grubuna ekleyin (`sudo usermod -aG input $USER` ve oturumu yeniden açın).
 
+> Wayland üzerinde GNOME, pencerelerin yerini uygulamalara bildirmez. Karelerin tam ekran olmayan pencerelerin tam üzerine çizilmesi için uygulamanın altındaki **Pencere konumu yardımcısını kur** bağlantısına tıklayın, ardından oturumu kapatıp açın. Bu, küçük bir GNOME Shell eklentisi kurar; istediğiniz zaman Uzantılar uygulamasından kaldırabilirsiniz.
+
 ## Geliştirici
 
 **Oğuzhan Arslan** · [github.com/oguzhan-ozi](https://github.com/oguzhan-ozi)

@@ -46,6 +46,7 @@ std::vector<DisplayMonitor> DisplayInfo::enumerateMonitors() {
             m.x11Y = m.y;
             m.x11Width = m.width;
             m.x11Height = m.height;
+            m.scale = s->devicePixelRatio();
             m.refreshHz = s->refreshRate() > 1.0 ? s->refreshRate() : 60.0;
             m.primary = (s == prim);
             std::ostringstream oss;
@@ -126,7 +127,7 @@ std::vector<DisplayMonitor> DisplayInfo::enumerateMonitors() {
 DisplayMonitor DisplayInfo::pickTargetMonitor(const std::string& preferredConnector) {
     auto mons = enumerateMonitors();
     if (mons.empty()) {
-        return DisplayMonitor{"Auto", "Default (1920x1080 @ 60Hz)", 0, 0, 1920, 1080, 0, 0, 1920, 1080, 60.0, true};
+        return DisplayMonitor{"Auto", "Default (1920x1080 @ 60Hz)", 0, 0, 1920, 1080, 0, 0, 1920, 1080, 60.0, 1.0, true};
     }
     if (!preferredConnector.empty() && preferredConnector != "Auto") {
         for (const auto& m : mons) {

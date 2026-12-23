@@ -1,0 +1,8 @@
+{
+  "uuid": "lossless-scaling-linux@oguzhan-ozi.github.io",
+  "name": "Lossless Scaling Linux Helper",
+  "description": "Tells Lossless Scaling Linux where the scaled window is, so that generated frames are drawn exactly over it.",
+  "url": "https://github.com/oguzhan-ozi/Lossless-Scaling-Linux",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51"],
+  "version": 1
+}

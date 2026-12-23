@@ -348,6 +348,7 @@ bool OverlayWindow::init(VulkanContext& ctx, int x, int y, uint32_t w, uint32_t 
         shutdown();
         return false;
     }
+    m_hudPush = {};
     m_hudPush.hudScale = (m_height >= 2160) ? 4 : ((m_height >= 1440) ? 3 : 2);
     for (uint32_t i = 0; i < kMaxFrames; ++i) m_boundViews[i] = VK_NULL_HANDLE;
     m_initialized = true;
@@ -375,6 +376,11 @@ void OverlayWindow::setHudStats(int capturedFps, int outputFps, bool drawFps) {
     m_hudPush.charCount = len;
     m_hudPush.hudScale = (m_height >= 2160) ? 4 : ((m_height >= 1440) ? 3 : 2);
     m_hudPush.drawFps = drawFps ? 1 : 0;
+}
+
+void OverlayWindow::setPlacement(const std::array<float, 2>& imageOffset, const std::array<float, 4>& shownRect) {
+    std::copy(imageOffset.begin(), imageOffset.end(), m_hudPush.imageOffset);
+    std::copy(shownRect.begin(), shownRect.end(), m_hudPush.shownRect);
 }
 
 void OverlayWindow::shutdown() {

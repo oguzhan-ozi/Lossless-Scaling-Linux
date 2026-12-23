@@ -3,6 +3,7 @@
 #include "engine/vulkan_context.hpp"
 
 #include <QString>
+#include <array>
 #include <cstdint>
 #include <functional>
 #include <string>
@@ -24,6 +25,8 @@ public:
 
     void pumpEvents();
     void setHudStats(int capturedFps, int outputFps, bool drawFps);
+    // Shows only shownRect of the image, drawn at imageOffset (fractions of the overlay)
+    void setPlacement(const std::array<float, 2>& imageOffset, const std::array<float, 4>& shownRect);
     bool presentImage(const VulkanImage& img);
     // Records compute passes directly into the frame's command buffer (wait only on in-flight fence)
     // and presents the returned image in a single submission without vkQueueWaitIdle.
@@ -75,6 +78,9 @@ private:
         int32_t charCount = 0;
         int32_t hudScale = 2;
         int32_t drawFps = 0;
+        float imageOffset[2] = {0.0f, 0.0f}; // where the image starts, as a fraction of the overlay
+        float pad[2] = {};
+        float shownRect[4] = {0.0f, 0.0f, 1.0f, 1.0f}; // left, top, right, bottom; fully transparent outside
     } m_hudPush{};
     double m_lastCpuRecordUs = 0.0;
 

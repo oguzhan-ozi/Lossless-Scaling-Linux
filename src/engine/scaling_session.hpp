@@ -1,6 +1,7 @@
 #pragma once
 
 #include "capture/capture_backend.hpp"
+#include "capture/window_tracker.hpp"
 #include "core/config.hpp"
 #include "core/dll_loader.hpp"
 #include "engine/lsfg3_pipeline.hpp"
@@ -44,6 +45,7 @@ private:
     ScalerPipeline m_scaler;
     OverlayWindow m_overlay;
     CursorController m_cursor;
+    WindowTracker m_tracker;
 
     std::atomic<bool> m_running{false};
     bool m_rtPriority = false;

@@ -77,6 +77,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         if (!err.isEmpty()) notifyProblem(I18n::tr("SessionError").arg(err));
     }, Qt::QueuedConnection);
 
+    GnomeHelper::updateInstalled();
+    m_helperState = GnomeHelper::state();
+
     m_autoTimer = new QTimer(this);
     connect(m_autoTimer, &QTimer::timeout, this, &MainWindow::autoScaleTick);
     m_autoTimer->start(1000);
@@ -213,7 +216,14 @@ void MainWindow::buildUi() {
     footLay->setContentsMargins(14, 0, 16, 4);
     m_statusLabel = new QLabel(footer);
     m_statusLabel->setObjectName("StatusLabel");
+    m_statusLabel->setMinimumWidth(1); // long status texts must not widen the window
     footLay->addWidget(m_statusLabel, 1);
+    m_helperLabel = new QLabel(footer);
+    m_helperLabel->setObjectName("StatusLabel");
+    m_helperLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    connect(m_helperLabel, &QLabel::linkActivated, this, &MainWindow::installGnomeHelper);
+    footLay->addWidget(m_helperLabel);
+    footLay->addSpacing(12);
     m_updateLabel = new QLabel(footer);
     m_updateLabel->setTextInteractionFlags(Qt::TextBrowserInteraction);
     m_updateLabel->setOpenExternalLinks(true);
@@ -287,6 +297,11 @@ void MainWindow::retranslateUi() {
         m_scaleBtn->setText(QString::number(m_countdownRemaining));
     } else {
         m_scaleBtn->setText(I18n::tr("Scale"));
+    }
+    if (m_helperState == GnomeHelper::State::Missing) {
+        m_helperLabel->setText(QString("<a href=\"install\" style=\"color:#38BDF8;\">%1</a>").arg(I18n::tr("HelperInstall")));
+    } else if (m_helperState == GnomeHelper::State::NeedsRelogin) {
+        m_helperLabel->setText(I18n::tr("HelperRelogin"));
     }
     if (!m_updateVersion.isEmpty()) {
         m_updateLabel->setText(QString("<a href=\"https://github.com/oguzhan-ozi/Lossless-Scaling-Linux/releases/latest\" "
@@ -476,6 +491,16 @@ void MainWindow::toggleScalingImmediate() {
 void MainWindow::notifyProblem(const QString& text) {
     m_statusLabel->setText(text);
     if (!isActiveWindow()) sendNotification(text);
+}
+
+void MainWindow::installGnomeHelper() {
+    if (QMessageBox::question(this, I18n::tr("HelperInstall"), I18n::tr("HelperConfirm")) != QMessageBox::Yes) return;
+    if (!GnomeHelper::install()) {
+        m_statusLabel->setText(I18n::tr("HelperFailed"));
+        return;
+    }
+    m_helperState = GnomeHelper::State::NeedsRelogin;
+    retranslateUi();
 }
 
 void MainWindow::checkForUpdate() {

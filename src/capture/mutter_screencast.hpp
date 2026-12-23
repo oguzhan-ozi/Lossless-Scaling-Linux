@@ -19,6 +19,8 @@ public:
     MutterScreenCast();
     ~MutterScreenCast() override;
 
+    // Records this window instead of the focused one; call before start()
+    void setWindowId(uint64_t id) { m_windowId = id; }
     bool start(bool windowMode, const std::string& monitorConnector, bool includeCursor,
                int queueTarget, std::string* errOut) override;
     void stop() override;
@@ -45,6 +47,7 @@ private:
     std::atomic<bool> m_running{false};
     SessionClosedRelay m_closedRelay{m_running};
     int m_queueTarget = 1;
+    uint64_t m_windowId = 0;
 
     std::mutex m_frameMutex;
     std::condition_variable m_frameCv; // signaled after each ++m_seqCounter

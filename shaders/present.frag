@@ -9,6 +9,8 @@ layout(push_constant) uniform HudPush {
     int charCount;
     int hudScale;
     int drawFps;
+    vec2 imageOffset; // where the image starts, as a fraction of the overlay
+    vec4 shownRect;   // left, top, right, bottom
 } pc;
 
 // 5x7 font bitmaps: digits 0..9 and '/' (10)
@@ -35,16 +37,29 @@ bool sampleGlyph(int g, int gx, int gy) {
 }
 
 void main() {
-    vec3 rgb = texture(uTex, vUV).rgb;
+    if (any(lessThan(vUV, pc.shownRect.xy)) || any(greaterThanEqual(vUV, pc.shownRect.zw))) {
+        oColor = vec4(0.0);
+        return;
+    }
+    vec3 rgb = texture(uTex, vUV - pc.imageOffset).rgb;
+    vec2 size = gl_FragCoord.xy / vUV;
+    vec2 local = gl_FragCoord.xy - pc.shownRect.xy * size;
 
-    if (pc.drawFps != 0 && pc.charCount > 0 && gl_FragCoord.y < 160.0 && gl_FragCoord.x < 640.0) {
+    // Rounded window corners are captured as black: leave them to the real window below
+    vec2 edge = min(local, (pc.shownRect.zw - vUV) * size);
+    if (max(edge.x, edge.y) < 20.0 && max(rgb.r, max(rgb.g, rgb.b)) < 0.006) {
+        oColor = vec4(0.0);
+        return;
+    }
+
+    if (pc.drawFps != 0 && pc.charCount > 0 && local.y < 160.0 && local.x < 640.0) {
         int s = max(pc.hudScale, 2);
         int marginX = 8 * s;
         int marginY = 6 * s;
         int padIn = 3 * s;
         int boxW = pc.charCount * 6 * s + padIn * 2;
         int boxH = 7 * s + padIn * 2;
-        ivec2 px = ivec2(gl_FragCoord.xy);
+        ivec2 px = ivec2(floor(local + 0.01));
 
         if (px.x >= marginX && px.y >= marginY && px.x < marginX + boxW && px.y < marginY + boxH) {
             int lx = px.x - marginX - padIn;

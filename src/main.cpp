@@ -516,6 +516,7 @@ int main(int argc, char* argv[]) {
     }
 
     QApplication app(argc, argv);
+    app.setStyle("Fusion"); // system styles such as Kvantum make our drop-down lists see-through
     ls::DisplayInfo::installX11ErrorHandler();
     app.setApplicationName("Lossless Scaling Linux");
     app.setApplicationVersion(APP_VERSION);
