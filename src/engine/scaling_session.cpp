@@ -484,6 +484,10 @@ void ScalingSession::renderLoop() {
     bool heldStatic = true;
     bool staticShown = false; // the final real frame of a static scene is on screen; nothing to redraw
     bool pendingPush = false;
+    // Queue target 0 (games): each new frame is stepped to in as many ticks as fit before the next one is due, the
+    // last being the real frame itself. The elastic clock used otherwise is smoother but a full source frame behind.
+    const bool lowLatency = m_profile.queueTarget <= 0;
+    int frameTicks = 1, frameTick = 0;
 
     bool canBypassScaler = (m_profile.scalingType == "Off") &&
                            m_profile.cropLeft == 0 && m_profile.cropTop == 0 &&
@@ -580,8 +584,23 @@ void ScalingSession::renderLoop() {
         return true;
     };
 
+    // Age of what is shown, from its capture until it is handed to the GPU
+    int64_t prevContentNs = 0, curContentNs = 0;
+    double ageSumMs = 0.0;
+    int ageCount = 0;
+
     auto presentAsync = [&](bool doUploadAndPush, bool interpolate, float tVal) {
         if (!m_running.load()) return;
+        if (doUploadAndPush) {
+            prevContentNs = curContentNs;
+            curContentNs = activeView.timestampNs;
+        }
+        if (!heldStatic && prevContentNs > 0) {
+            const double shownNs = interpolate ? static_cast<double>(prevContentNs) + tVal * static_cast<double>(curContentNs - prevContentNs)
+                                               : static_cast<double>(curContentNs);
+            ageSumMs += (static_cast<double>(Clock::now().time_since_epoch().count()) - shownNs) * 1e-6;
+            ++ageCount;
+        }
         if (doUploadAndPush && activeView.directSlot >= 0) {
             lastSubmittedSlot = activeView.directSlot;
         }
@@ -669,7 +688,7 @@ void ScalingSession::renderLoop() {
                 ++totalCaptured;
 
                 if (useFg) {
-                    if (!pendingPush && queueCount == 0 && (heldStatic || displayPhase >= 0.85)) {
+                    if (!lowLatency && !pendingPush && queueCount == 0 && (heldStatic || displayPhase >= 0.85)) {
                         if (pollView.directSlot < 0) {
                             std::swap(frame, pollFrame);
                             activeView = {frame.rgba.data(), frame.rgba.size(), frame.width, frame.height,
@@ -725,7 +744,23 @@ void ScalingSession::renderLoop() {
                 lastTickTime = now;
                 bool showPrevReal = false;
 
-                if (!heldStatic) {
+                if (lowLatency) {
+                    if (queueCount > 0) {
+                        if (queueCount > 1) popFromQueueToActive(); // only the newest one matters
+                        popFromQueueToActive();
+                        handleResizeOrFormat(activeView);
+                        pendingPush = true;
+                        heldStatic = false;
+                        const double age = activeView.timestampNs > 0
+                            ? static_cast<double>(now.time_since_epoch().count() - activeView.timestampNs) * 1e-9 : 0.0;
+                        frameTicks = std::clamp(static_cast<int>(std::ceil((avgCapDt - age) / stepOutDt.count())), 1, 20);
+                        frameTick = 0;
+                    } else if (!heldStatic && std::chrono::duration<double>(now - lastCapTime).count() > std::max(0.08, 2.2 * avgCapDt)) {
+                        heldStatic = true;
+                    }
+                    ++frameTick;
+                    displayPhase = heldStatic ? 1.0 : std::min(1.0, static_cast<double>(frameTick) / frameTicks);
+                } else if (!heldStatic) {
                     // Queue-target aware Elastic Continuous PLL:
                     // - queueTarget=0 (Oyun): ultra-low latency, drains immediately
                     // - queueTarget=1 (Video): 1-frame jitter headroom
@@ -781,7 +816,9 @@ void ScalingSession::renderLoop() {
                 const bool canInterp = (totalCaptured >= 2) && !heldStatic && (displayPhase < 0.97);
                 const float t = static_cast<float>(std::clamp(displayPhase, 0.01, 0.97));
 
-                if (showPrevReal) {
+                if (lowLatency && frameTick > frameTicks && !heldStatic) {
+                    // the next frame is late: the real one is on screen already
+                } else if (showPrevReal) {
                     // rawInputImg still holds the previous real frame; the new one is uploaded next tick
                     presentAsync(false, false, 0.0f);
                 } else {
@@ -824,11 +861,14 @@ void ScalingSession::renderLoop() {
                 for (double v : s) if (v > 2.0 * p50) ++hitches;
             }
             presentIntervalsMs.clear();
-            emit statusUpdated(QString("%1x%2 -> %3x%4  |  %5 / %6 FPS  |  frame p50=%7ms p99=%8ms max=%9ms stutter=%10%11")
+            emit statusUpdated(QString("%1x%2 -> %3x%4  |  %5 / %6 FPS  |  delay=%12ms  |  frame p50=%7ms p99=%8ms max=%9ms stutter=%10%11")
                                    .arg(curW).arg(curH).arg(mon.width).arg(mon.height)
                                    .arg(capFps).arg(outFps)
                                    .arg(p50, 0, 'f', 2).arg(p99, 0, 'f', 2).arg(pMax, 0, 'f', 2)
-                                   .arg(hitches).arg(m_rtPriority ? " rt" : ""));
+                                   .arg(hitches).arg(m_rtPriority ? " rt" : "")
+                                   .arg(ageCount > 0 ? ageSumMs / ageCount : 0.0, 0, 'f', 1));
+            ageSumMs = 0.0;
+            ageCount = 0;
         }
     }
 

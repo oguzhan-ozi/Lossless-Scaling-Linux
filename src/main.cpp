@@ -13,6 +13,9 @@
 #include "ui/main_window.hpp"
 
 #include <QApplication>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDir>
 #include <QEventLoop>
 #include <QImage>
 #include <QTimer>
@@ -20,12 +23,16 @@
 
 #include <memory>
 
+#include <algorithm>
 #include <chrono>
+#include <csignal>
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <thread>
 #include <vector>
+
+#include <unistd.h>
 
 namespace {
 
@@ -567,6 +574,35 @@ int runTestSession(QApplication& app, int durationSec, int contentFps) {
 
 } // namespace
 
+constexpr const char* kService = "io.github.oguzhan_ozi.LosslessScalingLinux";
+constexpr const char* kAppPath = "/App";
+
+// Two copies would both react to the hotkey, draw two overlays and generate every frame twice.
+// Returns true if this version runs already (and now shows its window). Other versions, such as the one still in the
+// tray after an update, are closed; those before 1.5.4 are not on D-Bus, so they are found by their executable.
+bool alreadyRunning(bool show) {
+    QDBusMessage call = QDBusMessage::createMethodCall(kService, kAppPath, QString(), "present");
+    call << show;
+    const QDBusMessage reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 2000);
+    if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().value(0).toString() == APP_VERSION) return true;
+
+    const QByteArray bus = "DBUS_SESSION_BUS_ADDRESS=" + qgetenv("DBUS_SESSION_BUS_ADDRESS");
+    std::vector<pid_t> others;
+    for (const QString& entry : QDir("/proc").entryList(QDir::Dirs)) {
+        const pid_t pid = entry.toInt();
+        if (pid <= 0 || pid == getpid()) continue;
+        const QString exe = QFile::symLinkTarget("/proc/" + entry + "/exe"); // empty for other users' processes
+        QFile environment("/proc/" + entry + "/environ");
+        if (exe.section('/', -1).remove(" (deleted)") != "lossless-scaling-linux" || !environment.open(QIODevice::ReadOnly) ||
+            !environment.readAll().split('\0').contains(bus)) continue; // only in this desktop session
+        if (kill(pid, SIGTERM) == 0) others.push_back(pid);
+    }
+    for (int i = 0; i < 40 && std::any_of(others.begin(), others.end(), [](pid_t p) { return kill(p, 0) == 0; }); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    return false;
+}
+
 int main(int argc, char* argv[]) {
     // Prevent globally installed VkLayer_LSFGVK from intercepting our own Vulkan instances
     setenv("DISABLE_LSFGVK", "1", 1);
@@ -667,8 +703,13 @@ int main(int argc, char* argv[]) {
         return runTestSession(app, testSessionSec, testContentFps);
     }
 
+    if (screenshotPath.isEmpty() && alreadyRunning(!startMinimized)) return 0;
+
     ls::MainWindow win;
-    if (!screenshotPath.isEmpty()) {
+    if (screenshotPath.isEmpty()) {
+        QDBusConnection::sessionBus().registerObject(kAppPath, &win, QDBusConnection::ExportScriptableSlots);
+        QDBusConnection::sessionBus().registerService(kService);
+    } else {
         if (!screenshotLang.isEmpty()) win.applyLanguageOverride(screenshotLang);
         if (screenshotPage > 0) win.showPage(screenshotPage);
         win.resize(1120, 820);

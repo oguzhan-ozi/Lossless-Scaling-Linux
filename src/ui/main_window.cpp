@@ -611,6 +611,16 @@ void MainWindow::stopScalingSession() {
     updateReadyStatus();
 }
 
+QString MainWindow::present(bool show) {
+    if (show) {
+        hide(); // Wayland apps cannot bring back a minimized window, but a newly shown one appears on top
+        showNormal();
+        raise();
+        activateWindow();
+    }
+    return QCoreApplication::applicationVersion();
+}
+
 void MainWindow::closeEvent(QCloseEvent* event) {
     if (!m_forceExit && m_cfg.closeToTray && m_tray && m_tray->isVisible()) {
         hide();

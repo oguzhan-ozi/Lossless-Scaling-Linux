@@ -140,6 +140,7 @@ void X11Capture::captureLoop() {
                 m_latestFrame.height = h;
                 m_latestFrame.isBgr = true;
                 m_latestFrame.contentHash = hash;
+                m_latestFrame.timestampNs = std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
                 m_latestFrame.rgba.swap(work); // reuse buffers instead of allocating 8 MB per frame
                 m_latestFrame.sequence = ++m_seqCounter;
             }

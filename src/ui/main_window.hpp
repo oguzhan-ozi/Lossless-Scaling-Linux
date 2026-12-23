@@ -33,6 +33,10 @@ public:
     void offerGnomeHelper();
     void applyLanguageOverride(const QString& lang);
 
+public slots:
+    // Called over D-Bus by a second copy that is being started: returns our version, and shows the window if asked to
+    Q_SCRIPTABLE QString present(bool show);
+
 protected:
     void closeEvent(QCloseEvent* event) override;
     void changeEvent(QEvent* event) override;
