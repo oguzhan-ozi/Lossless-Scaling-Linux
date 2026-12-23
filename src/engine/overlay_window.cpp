@@ -313,6 +313,7 @@ bool OverlayWindow::createSwapchainAndPipeline(const QString& syncMode, int maxF
     // (or exact 2x integer blocks on fractional-scaled XWayland outputs like 1920x1080 -> 3840x2160).
     m_sampler = m_ctx->createSampler(VK_FILTER_NEAREST, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE);
 
+    // Keep 3 in flight: honoring maxFrameLatency=2 raised Vsync frame p99 from ~9 to 10-12 ms on NVIDIA PRIME (measured)
     m_frameCount = std::min(kMaxFrames, std::max(3u, static_cast<uint32_t>(maxFrameLatency)));
     VkDescriptorPoolSize ps{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, m_frameCount};
     VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO, nullptr, 0, m_frameCount, 1, &ps};

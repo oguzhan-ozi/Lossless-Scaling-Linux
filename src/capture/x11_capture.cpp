@@ -62,6 +62,9 @@ void X11Capture::captureLoop() {
     XShmSegmentInfo shmInfo{};
     XImage* img = nullptr;
     bool hasShm = XShmQueryExtension(dpy) != 0;
+    std::vector<uint8_t> work;
+    uint64_t lastHash = 0;
+    std::chrono::steady_clock::time_point lastPublish{};
 
     auto cleanupShm = [&]() {
         if (img) {
@@ -113,22 +116,27 @@ void X11Capture::captureLoop() {
         if (captured) {
             const uint32_t w = static_cast<uint32_t>(captured->width);
             const uint32_t h = static_cast<uint32_t>(captured->height);
-            std::vector<uint8_t> rgba(static_cast<size_t>(w) * h * 4);
-            for (uint32_t y = 0; y < h; ++y) {
-                const uint8_t* src = reinterpret_cast<const uint8_t*>(captured->data) + y * captured->bytes_per_line;
-                uint8_t* dst = rgba.data() + static_cast<size_t>(y) * w * 4;
-                for (uint32_t x = 0; x < w; ++x) {
-                    dst[x * 4 + 0] = src[x * 4 + 2];
-                    dst[x * 4 + 1] = src[x * 4 + 1];
-                    dst[x * 4 + 2] = src[x * 4 + 0];
-                    dst[x * 4 + 3] = 255;
+            const auto* src = reinterpret_cast<const uint8_t*>(captured->data);
+            const auto stride = static_cast<uint32_t>(captured->bytes_per_line);
+            const uint64_t hash = computeFastFrameHash(src, stride, w, h);
+            const auto now = std::chrono::steady_clock::now();
+            // Publish only changed content (as Mutter's damage-driven stream does), so the session sees the
+            // real frame cadence; still refresh every 250 ms in case the sparse hash missed a change.
+            if (hash != lastHash || now - lastPublish >= std::chrono::milliseconds(250)) {
+                lastHash = hash;
+                lastPublish = now;
+                // 32-bit ZPixmap is BGRX in memory; the X byte is never read (the present pass writes its own alpha)
+                work.resize(static_cast<size_t>(w) * h * 4);
+                for (uint32_t y = 0; y < h; ++y) {
+                    std::memcpy(work.data() + static_cast<size_t>(y) * w * 4, src + static_cast<size_t>(y) * stride,
+                                static_cast<size_t>(w) * 4);
                 }
-            }
-            {
                 std::lock_guard<std::mutex> lk(m_frameMutex);
                 m_latestFrame.width = w;
                 m_latestFrame.height = h;
-                m_latestFrame.rgba = std::move(rgba);
+                m_latestFrame.isBgr = true;
+                m_latestFrame.contentHash = hash;
+                m_latestFrame.rgba.swap(work); // reuse buffers instead of allocating 8 MB per frame
                 m_latestFrame.sequence = ++m_seqCounter;
             }
             if (needDestroy) XDestroyImage(captured);
@@ -144,8 +152,9 @@ void X11Capture::captureLoop() {
 bool X11Capture::acquireLatestFrame(CapturedFrame& out, uint64_t& lastSeq) {
     std::lock_guard<std::mutex> lk(m_frameMutex);
     if (m_latestFrame.sequence == 0 || m_latestFrame.sequence == lastSeq) return false;
-    out = m_latestFrame;
-    lastSeq = m_latestFrame.sequence;
+    std::swap(out, m_latestFrame);          // hand the 8 MB buffer over instead of copying it
+    m_latestFrame.sequence = out.sequence;  // the consumer's old buffer left here must not be handed out
+    lastSeq = out.sequence;
     return true;
 }
 

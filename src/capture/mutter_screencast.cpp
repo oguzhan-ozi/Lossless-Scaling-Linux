@@ -13,6 +13,8 @@
 #include <QEventLoop>
 #include <QTimer>
 
+#include <linux/dma-buf.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
 #include <algorithm>
@@ -23,25 +25,6 @@
 namespace ls {
 
 namespace {
-
-// Fast cached-RAM visual fingerprint (strided 8x8, skips top 48px HUD strip, masks low 3 noise bits).
-// Runs in ~15us on PipeWire's cached buffer so the render thread NEVER reads uncached Vulkan WC memory!
-inline uint64_t computeFastFrameHash(const uint8_t* data, uint32_t stride, uint32_t w, uint32_t h) {
-    uint64_t h1 = 0xcbf29ce484222325ull;
-    const uint32_t yStart = (h > 96u) ? 48u : 0u;
-    for (uint32_t y = yStart; y < h; y += 8u) {
-        const uint8_t* row = data + static_cast<size_t>(y) * stride;
-        for (uint32_t x = 0; x < w; x += 8u) {
-            uint32_t px = 0;
-            std::memcpy(&px, row + static_cast<size_t>(x) * 4u, 4);
-            px &= 0x00F8F8F8u; // ignore alpha and +/-7 LSB dithering/compression noise
-            h1 ^= static_cast<uint64_t>(px);
-            h1 *= 0x100000001b3ull;
-        }
-    }
-    h1 ^= (static_cast<uint64_t>(w) << 32) | h;
-    return h1 ? h1 : 1ull;
-}
 
 // Helper to wait for PipeWireStreamAdded signal on our dedicated DBus connection
 class StreamSignalWaiter : public QObject {
@@ -74,10 +57,50 @@ struct MutterScreenCast::PwState {
     spa_hook streamListener{};
     spa_video_info_raw videoInfo{};
     bool hasFormat = false;
+    bool dmabuf = false;       // negotiated format carries a modifier -> buffers are DMA-BUFs
+    bool dmabufFailed = false; // CPU mapping failed or too slow -> renegotiated to shared memory
+    int slowDmabufFrames = 0;
     StreamCallbackCtx cbCtx{};
 };
 
 namespace {
+
+// EnumFormat for the capture stream. linearDmabuf adds a mandatory LINEAR modifier so Mutter hands over
+// GPU buffers instead of reading every frame back into shared memory; LINEAR rows can be memcpy'd as-is.
+const spa_pod* buildFormat(spa_pod_builder* b, bool linearDmabuf) {
+    spa_rectangle defRect = SPA_RECTANGLE(1920, 1080);
+    spa_rectangle minRect = SPA_RECTANGLE(1, 1);
+    spa_rectangle maxRect = SPA_RECTANGLE(8192, 8192);
+    spa_fraction varFps = SPA_FRACTION(0, 1);
+    spa_fraction defMaxFps = SPA_FRACTION(144, 1);
+    spa_fraction minMaxFps = SPA_FRACTION(1, 1);
+    spa_fraction maxMaxFps = SPA_FRACTION(360, 1);
+    spa_pod_frame f[2];
+    spa_pod_builder_push_object(b, &f[0], SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat);
+    spa_pod_builder_add(b,
+        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
+        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
+        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(
+            5,
+            SPA_VIDEO_FORMAT_BGRA,
+            SPA_VIDEO_FORMAT_BGRA,
+            SPA_VIDEO_FORMAT_RGBA,
+            SPA_VIDEO_FORMAT_BGRx,
+            SPA_VIDEO_FORMAT_RGBx),
+        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&defRect, &minRect, &maxRect),
+        SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&varFps),
+        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&defMaxFps, &minMaxFps, &maxMaxFps),
+        0);
+    if (linearDmabuf) {
+        constexpr int64_t kModLinear = 0; // DRM_FORMAT_MOD_LINEAR
+        spa_pod_builder_prop(b, SPA_FORMAT_VIDEO_modifier, SPA_POD_PROP_FLAG_MANDATORY | SPA_POD_PROP_FLAG_DONT_FIXATE);
+        spa_pod_builder_push_choice(b, &f[1], SPA_CHOICE_Enum, 0);
+        spa_pod_builder_long(b, kModLinear); // first entry = preferred value
+        spa_pod_builder_long(b, kModLinear);
+        spa_pod_builder_pop(b, &f[1]);
+    }
+    return static_cast<const spa_pod*>(spa_pod_builder_pop(b, &f[0]));
+}
 
 void cbStateChanged(void* userdata, enum pw_stream_state oldState, enum pw_stream_state state, const char* error) {
     Q_UNUSED(oldState);
@@ -95,9 +118,10 @@ void cbParamChanged(void* userdata, uint32_t id, const struct spa_pod* param) {
     if (spa_format_video_raw_parse(param, &info) < 0) return;
     ctx->pw->videoInfo = info;
     ctx->pw->hasFormat = true;
+    ctx->pw->dmabuf = spa_pod_find_prop(param, nullptr, SPA_FORMAT_VIDEO_modifier) != nullptr;
     ctx->owner->onStreamFormatChanged(info.size.width, info.size.height, info.format);
 
-    // Negotiate buffers: prefer MemPtr / MemFd (fallback DmaBuf)
+    // A modifier in the format means DMA-BUF buffers; otherwise shared memory
     uint8_t buf[1024];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof(buf));
     const struct spa_pod* params[1];
@@ -105,9 +129,19 @@ void cbParamChanged(void* userdata, uint32_t id, const struct spa_pod* param) {
         &b,
         SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
         SPA_PARAM_BUFFERS_dataType, SPA_POD_CHOICE_FLAGS_Int(
-            (1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd) | (1 << SPA_DATA_DmaBuf))
+            ctx->pw->dmabuf ? (1 << SPA_DATA_DmaBuf) : ((1 << SPA_DATA_MemPtr) | (1 << SPA_DATA_MemFd)))
     ));
     pw_stream_update_params(ctx->pw->stream, params, 1);
+}
+
+// Renegotiates the stream to shared memory for good (DMA-BUF unusable from the CPU on this driver)
+void fallBackToShm(MutterScreenCast::PwState* pw) {
+    if (pw->dmabufFailed) return;
+    pw->dmabufFailed = true;
+    uint8_t buf[1024];
+    struct spa_pod_builder b = SPA_POD_BUILDER_INIT(buf, sizeof(buf));
+    const struct spa_pod* shm = buildFormat(&b, false);
+    pw_stream_update_params(pw->stream, &shm, 1);
 }
 
 void cbProcess(void* userdata) {
@@ -132,33 +166,59 @@ void cbProcess(void* userdata) {
         const uint32_t size = d.chunk ? d.chunk->size : 0u;
 
         if (w > 0 && h > 0 && (d.type == SPA_DATA_MemPtr || d.type == SPA_DATA_MemFd || d.type == SPA_DATA_DmaBuf)) {
+            const bool isDmabuf = (d.type == SPA_DATA_DmaBuf);
             const uint8_t* ptr = nullptr;
-            void* mapped = nullptr;
-            size_t mapLen = 0;
-
             if (d.data != nullptr) {
                 ptr = static_cast<const uint8_t*>(d.data) + offset;
-            } else if (d.fd >= 0 && d.maxsize > 0) {
-                mapLen = d.maxsize;
-                mapped = mmap(nullptr, mapLen, PROT_READ, MAP_SHARED, d.fd, 0);
-                if (mapped != MAP_FAILED) {
-                    ptr = static_cast<const uint8_t*>(mapped) + offset;
-                } else {
-                    mapped = nullptr;
+            } else if (latest->user_data != nullptr) {
+                ptr = static_cast<const uint8_t*>(latest->user_data) + d.mapoffset + offset;
+            }
+
+            if (!ptr && isDmabuf) fallBackToShm(ctx->pw); // driver cannot CPU-map this DMA-BUF
+
+            // Waits for Mutter's GPU blit (implicit fence) and keeps CPU caches coherent while reading
+            struct dma_buf_sync sync{DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ};
+            if (ptr && isDmabuf) ioctl(static_cast<int>(d.fd), DMA_BUF_IOCTL_SYNC, &sync);
+
+            if (ptr && (size == 0 || offset + static_cast<size_t>(stride) * h <= d.maxsize || d.data != nullptr)) {
+                const auto readStart = std::chrono::steady_clock::now();
+                ctx->owner->onFrameReceived(ptr, stride, w, h, ctx->pw->videoInfo.format);
+                if (isDmabuf) {
+                    // Some drivers map DMA-BUFs uncached (e.g. VRAM through the PCIe BAR); reading those is far
+                    // slower than shared memory. Under 1 GB/s for 3 frames in a row -> shared memory.
+                    const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - readStart).count();
+                    ctx->pw->slowDmabufFrames = (ns > static_cast<double>(stride) * h) ? ctx->pw->slowDmabufFrames + 1 : 0;
+                    if (ctx->pw->slowDmabufFrames >= 3) fallBackToShm(ctx->pw);
                 }
             }
 
-            if (ptr && (size == 0 || offset + static_cast<size_t>(stride) * h <= d.maxsize || d.data != nullptr)) {
-                ctx->owner->onFrameReceived(ptr, stride, w, h, ctx->pw->videoInfo.format);
-            }
-
-            if (mapped) {
-                munmap(mapped, mapLen);
+            if (ptr && isDmabuf) {
+                sync.flags = DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ;
+                ioctl(static_cast<int>(d.fd), DMA_BUF_IOCTL_SYNC, &sync);
             }
         }
     }
 
     pw_stream_queue_buffer(ctx->pw->stream, latest);
+}
+
+// Buffers PipeWire did not map itself (Mutter's DMA-BUFs) are mapped once here instead of per frame,
+// which would page-fault the whole 8 MB frame every time.
+void cbAddBuffer(void* userdata, struct pw_buffer* b) {
+    Q_UNUSED(userdata);
+    if (!b->buffer || b->buffer->n_datas == 0) return;
+    const struct spa_data& d = b->buffer->datas[0];
+    if (d.data != nullptr || d.fd < 0 || d.maxsize == 0) return;
+    void* p = mmap(nullptr, d.mapoffset + d.maxsize, PROT_READ, MAP_SHARED, static_cast<int>(d.fd), 0);
+    if (p != MAP_FAILED) b->user_data = p;
+}
+
+void cbRemoveBuffer(void* userdata, struct pw_buffer* b) {
+    Q_UNUSED(userdata);
+    if (!b->user_data) return;
+    const struct spa_data& d = b->buffer->datas[0];
+    munmap(b->user_data, d.mapoffset + d.maxsize);
+    b->user_data = nullptr;
 }
 
 const struct pw_stream_events kStreamEvents = {
@@ -168,8 +228,8 @@ const struct pw_stream_events kStreamEvents = {
     nullptr, // control_info
     nullptr, // io_changed
     cbParamChanged,
-    nullptr, // add_buffer
-    nullptr, // remove_buffer
+    cbAddBuffer,
+    cbRemoveBuffer,
     cbProcess,
     nullptr, // drained
     nullptr  // command
@@ -274,14 +334,17 @@ void MutterScreenCast::onFrameReceived(const uint8_t* data, uint32_t stride, uin
                         std::memcpy(dst + y * rowBytes, data + static_cast<size_t>(y) * stride, rowBytes);
                     }
                 }
-                std::lock_guard<std::mutex> lk(m_frameMutex);
-                m_directSlots[chosen].width = w;
-                m_directSlots[chosen].height = h;
-                m_directSlots[chosen].isBgr = isBgr;
-                m_directSlots[chosen].timestampNs = nowNs;
-                m_directSlots[chosen].contentHash = contentHash;
-                m_directSlots[chosen].sequence = ++m_seqCounter;
-                m_directLatest = chosen;
+                {
+                    std::lock_guard<std::mutex> lk(m_frameMutex);
+                    m_directSlots[chosen].width = w;
+                    m_directSlots[chosen].height = h;
+                    m_directSlots[chosen].isBgr = isBgr;
+                    m_directSlots[chosen].timestampNs = nowNs;
+                    m_directSlots[chosen].contentHash = contentHash;
+                    m_directSlots[chosen].sequence = ++m_seqCounter;
+                    m_directLatest = chosen;
+                }
+                m_frameCv.notify_one();
                 return;
             }
         }
@@ -303,9 +366,17 @@ void MutterScreenCast::onFrameReceived(const uint8_t* data, uint32_t stride, uin
         }
     }
 
-    std::lock_guard<std::mutex> lk(m_frameMutex);
-    std::swap(m_latestFrame, m_stagingFrame);
-    m_latestFrame.sequence = ++m_seqCounter;
+    {
+        std::lock_guard<std::mutex> lk(m_frameMutex);
+        std::swap(m_latestFrame, m_stagingFrame);
+        m_latestFrame.sequence = ++m_seqCounter;
+    }
+    m_frameCv.notify_one();
+}
+
+void MutterScreenCast::waitForFrame(uint64_t lastSeq, std::chrono::steady_clock::time_point deadline) {
+    std::unique_lock<std::mutex> lk(m_frameMutex);
+    m_frameCv.wait_until(lk, deadline, [&] { return m_seqCounter > lastSeq; });
 }
 
 bool MutterScreenCast::acquireLatestFrame(CapturedFrame& out, uint64_t& lastSeq) {
@@ -440,37 +511,14 @@ bool MutterScreenCast::start(bool windowMode, const std::string& monitorConnecto
 
     pw_stream_add_listener(m_pw->stream, &m_pw->streamListener, &kStreamEvents, &m_pw->cbCtx);
 
-    uint8_t podBuf[1024];
+    // DMA-BUF first (no per-frame GPU readback inside gnome-shell), shared memory as fallback
+    uint8_t podBuf[2048];
     struct spa_pod_builder b = SPA_POD_BUILDER_INIT(podBuf, sizeof(podBuf));
-    struct spa_rectangle defRect = SPA_RECTANGLE(1920, 1080);
-    struct spa_rectangle minRect = SPA_RECTANGLE(1, 1);
-    struct spa_rectangle maxRect = SPA_RECTANGLE(8192, 8192);
-    struct spa_fraction varFps = SPA_FRACTION(0, 1);
-    struct spa_fraction defMaxFps = SPA_FRACTION(144, 1);
-    struct spa_fraction minMaxFps = SPA_FRACTION(1, 1);
-    struct spa_fraction maxMaxFps = SPA_FRACTION(360, 1);
-
-    const struct spa_pod* params[1];
-    params[0] = static_cast<const struct spa_pod*>(spa_pod_builder_add_object(
-        &b,
-        SPA_TYPE_OBJECT_Format, SPA_PARAM_EnumFormat,
-        SPA_FORMAT_mediaType, SPA_POD_Id(SPA_MEDIA_TYPE_video),
-        SPA_FORMAT_mediaSubtype, SPA_POD_Id(SPA_MEDIA_SUBTYPE_raw),
-        SPA_FORMAT_VIDEO_format, SPA_POD_CHOICE_ENUM_Id(
-            5,
-            SPA_VIDEO_FORMAT_BGRA,
-            SPA_VIDEO_FORMAT_BGRA,
-            SPA_VIDEO_FORMAT_RGBA,
-            SPA_VIDEO_FORMAT_BGRx,
-            SPA_VIDEO_FORMAT_RGBx),
-        SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle(&defRect, &minRect, &maxRect),
-        SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction(&varFps),
-        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction(&defMaxFps, &minMaxFps, &maxMaxFps)
-    ));
+    const struct spa_pod* params[2] = {buildFormat(&b, true), buildFormat(&b, false)};
 
     const int flags = PW_STREAM_FLAG_AUTOCONNECT | PW_STREAM_FLAG_MAP_BUFFERS;
     if (pw_stream_connect(m_pw->stream, PW_DIRECTION_INPUT, waiter.nodeId,
-                          static_cast<pw_stream_flags>(flags), params, 1) < 0) {
+                          static_cast<pw_stream_flags>(flags), params, 2) < 0) {
         pw_thread_loop_unlock(m_pw->threadLoop);
         if (errOut) *errOut = "pw_stream_connect failed";
         stop();

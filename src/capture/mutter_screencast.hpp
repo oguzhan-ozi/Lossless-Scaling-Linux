@@ -25,6 +25,7 @@ public:
     bool acquireLatestFrame(CapturedFrame& out, uint64_t& lastSeq) override;
     void setDirectRing(DirectWriteSlot* ringSlots, uint32_t count) override;
     int acquireLatestDirectSlot(uint64_t& lastSeq, int lockedA, int lockedB, int lockedC, int lockedD = -1) override;
+    void waitForFrame(uint64_t lastSeq, std::chrono::steady_clock::time_point deadline) override;
     std::string backendName() const override { return "Mutter ScreenCast + PipeWire"; }
 
     // Called from PipeWire thread
@@ -44,6 +45,7 @@ private:
     int m_queueTarget = 1;
 
     std::mutex m_frameMutex;
+    std::condition_variable m_frameCv; // signaled after each ++m_seqCounter
     CapturedFrame m_latestFrame;
     CapturedFrame m_stagingFrame;
     uint64_t m_seqCounter = 0;

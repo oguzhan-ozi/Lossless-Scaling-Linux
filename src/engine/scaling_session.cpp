@@ -15,26 +15,6 @@
 #include <cstring>
 #include <thread>
 
-namespace {
-
-template <typename ClockT>
-void waitUntilPrecise(typename ClockT::time_point deadline, const std::atomic<bool>& running) {
-    constexpr auto kSpinMargin = std::chrono::microseconds(350);
-    while (running.load()) {
-        const auto now = ClockT::now();
-        if (now >= deadline) break;
-        const auto rem = deadline - now;
-        if (rem > kSpinMargin) {
-            // PR_SET_TIMERSLACK=1 gives ~50-100us Linux nanosleep precision without burning 100% CPU
-            std::this_thread::sleep_for(rem - kSpinMargin);
-        } else {
-            std::this_thread::yield();
-        }
-    }
-}
-
-} // namespace
-
 namespace ls {
 
 ScalingSession::ScalingSession(QObject* parent) : QObject(parent) {}
@@ -229,8 +209,10 @@ void ScalingSession::renderLoop() {
             std::memcpy(fallbackStaging.mapped, fv.ptr, fv.byteSize);
             srcBuf = fallbackStaging.buffer;
         }
+        // Wait for earlier compute/fragment reads of rawInputImg before overwriting it (WAR)
         VulkanContext::cmdTransitionImage(cmd, rawInputImg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                          VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                          VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+                                          VK_PIPELINE_STAGE_TRANSFER_BIT,
                                           0, VK_ACCESS_TRANSFER_WRITE_BIT);
         VkBufferImageCopy region{};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
@@ -257,7 +239,10 @@ void ScalingSession::renderLoop() {
         lcfg.cropTop = static_cast<uint32_t>(std::max(0, m_profile.cropTop));
         lcfg.flowScale = static_cast<float>(m_profile.fgFlowScale);
         lcfg.performanceMode = m_profile.fgPerformance;
-        lcfg.hdrSupport = m_profile.hdrSupport;
+        // shortcut: capture is always 8-bit SDR, which HdrSupport makes the luma pass read as scRGB (c/7.5, then
+        // gamma 1/2.2; --test-lsfg error was lower with it off in 5 of 6 cases). Honor m_profile.hdrSupport
+        // again once an HDR (FP16/10-bit) capture path exists.
+        lcfg.hdrSupport = false;
         if (!m_lsfg3.init(m_vk, m_dll, lcfg, &err)) {
             destroyAllDirect();
             m_vk.destroyBuffer(fallbackStaging);
@@ -417,7 +402,14 @@ void ScalingSession::renderLoop() {
     auto lastCapTime = Clock::now();
     auto lastTickTime = lastCapTime;
     const bool adaptive = (m_profile.fgMode == "Adaptive");
-    const auto targetOutDt = std::chrono::duration<double>(1.0 / std::max(30, m_profile.fgTargetFps));
+    // A target within 0.2% of the panel rate (144 on a 144.06 Hz panel) runs at the measured rate;
+    // otherwise the ticks drift against vblank and a frame repeats every ~16 s.
+    const double targetHz = std::max(30, m_profile.fgTargetFps);
+    const auto targetOutDt = std::chrono::duration<double>(
+        1.0 / (std::abs(targetHz - mon.refreshHz) < 0.002 * mon.refreshHz ? mon.refreshHz : targetHz));
+    // Output faster than the panel refresh is dropped or tears. 60.0 is also DisplayInfo's
+    // fallback when detection fails, so only cap on a detected high-refresh panel.
+    const auto minOutDt = std::chrono::duration<double>(mon.refreshHz > 60.5 ? 1.0 / mon.refreshHz : 0.0);
     auto nextPresent = Clock::now();
 
     double displayPhase = 1.0;
@@ -458,7 +450,7 @@ void ScalingSession::renderLoop() {
             lcfg.cropTop = static_cast<uint32_t>(std::max(0, m_profile.cropTop));
             lcfg.flowScale = static_cast<float>(m_profile.fgFlowScale);
             lcfg.performanceMode = m_profile.fgPerformance;
-            lcfg.hdrSupport = m_profile.hdrSupport;
+            lcfg.hdrSupport = false; // SDR capture, see init above
             std::string reinitErr;
             if (!m_lsfg3.init(m_vk, m_dll, lcfg, &reinitErr)) {
                 m_running.store(false);
@@ -586,17 +578,18 @@ void ScalingSession::renderLoop() {
             // Unified DLSS MFG-grade Continuous Elastic PLL for BOTH Adaptive and Fixed (2x..20x) modes:
             // - Adaptive: fixed target output cadence (1 / fgTargetFps)
             // - Fixed:    locked multiplier cadence (avgCapDt / fgMultiplier) with 2-slot FIFO jitter absorption!
-            const auto stepOutDt = adaptive
+            const auto stepOutDt = std::max(minOutDt, adaptive
                 ? targetOutDt
                 : std::chrono::duration<double>(
                       std::clamp(avgCapDt / static_cast<double>(std::clamp(m_profile.fgMultiplier, 2, 20)),
-                                 1.0 / 360.0, 1.0 / 24.0));
+                                 1.0 / 360.0, 1.0 / 24.0)));
 
             const int qTarget = std::clamp(m_profile.queueTarget, 0, 2);
 
             if (now >= nextPresent) {
                 const double tickDt = std::clamp(std::chrono::duration<double>(now - lastTickTime).count(), 0.0, 0.1);
                 lastTickTime = now;
+                bool showPrevReal = false;
 
                 if (!heldStatic) {
                     // Queue-target aware Elastic Continuous PLL:
@@ -625,6 +618,14 @@ void ScalingSession::renderLoop() {
                             handleResizeOrFormat(activeView);
                             pendingPush = true;
                             displayPhase = std::clamp(displayPhase - 1.0, 0.01, 0.30);
+                            // Integer ratio (X2, X3...) with no backlog: lock the phase to 0 so every M-th
+                            // output is the real previous frame instead of a generated near-copy of it.
+                            const double ratio = avgCapDt / stepOutDt.count();
+                            const double m = std::round(ratio);
+                            if (queueCount == 0 && m >= 2.0 && std::abs(ratio - m) < 0.02 && displayPhase < 0.5 / m) {
+                                displayPhase = 0.0;
+                                showPrevReal = true;
+                            }
                         } else {
                             const double sinceLastCap = std::chrono::duration<double>(now - lastCapTime).count();
                             if (sinceLastCap > std::max(0.08, 2.2 * avgCapDt)) {
@@ -646,8 +647,13 @@ void ScalingSession::renderLoop() {
                 const bool canInterp = (totalCaptured >= 2) && !heldStatic && (displayPhase < 0.97);
                 const float t = static_cast<float>(std::clamp(displayPhase, 0.01, 0.97));
 
-                presentAsync(pendingPush, canInterp, t);
-                pendingPush = false;
+                if (showPrevReal) {
+                    // rawInputImg still holds the previous real frame; the new one is uploaded next tick
+                    presentAsync(false, false, 0.0f);
+                } else {
+                    presentAsync(pendingPush, canInterp, t);
+                    pendingPush = false;
+                }
 
                 nextPresent += std::chrono::duration_cast<Clock::duration>(stepOutDt);
                 const auto afterPresent = Clock::now();
@@ -655,11 +661,11 @@ void ScalingSession::renderLoop() {
                     nextPresent = afterPresent;
                 }
             } else {
-                const auto wakeAt = std::min(nextPresent, now + std::chrono::microseconds(1500));
-                waitUntilPrecise<Clock>(wakeAt, m_running);
+                // Sleep until the next output tick, or earlier when a capture frame lands (no spin-wait)
+                m_capture->waitForFrame(lastSeq, nextPresent);
             }
         } else {
-            std::this_thread::sleep_for(std::chrono::microseconds(600));
+            m_capture->waitForFrame(lastSeq, now + std::chrono::milliseconds(50));
         }
 
         const auto fpsNow = Clock::now();
