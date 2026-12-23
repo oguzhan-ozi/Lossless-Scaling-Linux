@@ -122,7 +122,7 @@ install(FILES data/icons/256x256/apps/lossless-scaling-linux.png
         DESTINATION share/icons/hicolor/256x256/apps)
 install(FILES data/icons/scalable/apps/lossless-scaling-linux.svg
         DESTINATION share/icons/hicolor/scalable/apps)
-install(FILES shaders/LICENSES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/lossless-scaling-linux)
+install(FILES shaders/LICENSES.md DESTINATION share/doc/lossless-scaling-linux)
 install(FILES data/io.github.oguzhan_ozi.LosslessScalingLinux.metainfo.xml
         DESTINATION share/metainfo)
 
