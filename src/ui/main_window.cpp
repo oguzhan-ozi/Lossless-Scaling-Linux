@@ -23,7 +23,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     m_cfg = ConfigManager::load();
     I18n::setLanguage(m_cfg.language);
 
-    setWindowTitle("Lossless Scaling 3.2.2");
+    setWindowTitle("Lossless Scaling " APP_VERSION);
     setWindowIcon(Icons::appIcon());
     resize(1040, 790);
     setMinimumSize(820, 620);

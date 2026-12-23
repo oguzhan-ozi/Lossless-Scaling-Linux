@@ -4,7 +4,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="${ROOT}/build-appimage"
 APPDIR="${BUILD_DIR}/AppDir"
 DIST_DIR="${ROOT}/dist"
-VERSION="${VERSION:-3.2.2}"
+VERSION="$(sed -n 's/^project(.* VERSION \([0-9.]*\).*/\1/p' "${ROOT}/CMakeLists.txt")"
 
 rm -rf "${APPDIR}"
 cmake -S "${ROOT}" -B "${BUILD_DIR}" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr

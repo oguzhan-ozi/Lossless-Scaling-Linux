@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(lossless-scaling-linux VERSION 3.2.2 LANGUAGES CXX)
+project(lossless-scaling-linux VERSION 1.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -132,11 +132,15 @@ set(CPACK_PACKAGE_DESCRIPTION "Native C++20 / Qt6 / Vulkan Linux client for Loss
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
 set(CPACK_STRIP_FILES ON)
 
+# Versions restarted at 1.5.0 after 3.2.2; the epoch lets package managers treat 1.5.0 as the newer one
+set(CPACK_DEBIAN_PACKAGE_EPOCH 1)
+set(CPACK_RPM_PACKAGE_EPOCH 1)
+
 # DEB
 set(CPACK_DEBIAN_PACKAGE_MAINTAINER "${CPACK_PACKAGE_CONTACT}")
 set(CPACK_DEBIAN_PACKAGE_SECTION "games")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_FILE_NAME "${CPACK_PACKAGE_NAME}_${PROJECT_VERSION}_amd64.deb") # DEB-DEFAULT would include the epoch
 
 # RPM
 set(CPACK_RPM_PACKAGE_LICENSE "MIT")

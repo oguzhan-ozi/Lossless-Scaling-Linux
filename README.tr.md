@@ -30,20 +30,20 @@ Paketleri [Releases](https://github.com/oguzhan-ozi/Lossless-Scaling-Linux/relea
 **Debian / Ubuntu / Mint**
 
 ```bash
-sudo apt install ./lossless-scaling-linux_3.2.2_amd64.deb
+sudo apt install ./lossless-scaling-linux_1.5.0_amd64.deb
 ```
 
 **Fedora / openSUSE / RHEL**
 
 ```bash
-sudo dnf install ./lossless-scaling-linux-3.2.2-1.x86_64.rpm
+sudo dnf install ./lossless-scaling-linux-1.5.0-1.x86_64.rpm
 ```
 
 **AppImage**
 
 ```bash
-chmod +x Lossless-Scaling-Linux-3.2.2-x86_64.AppImage
-./Lossless-Scaling-Linux-3.2.2-x86_64.AppImage
+chmod +x Lossless-Scaling-Linux-1.5.0-x86_64.AppImage
+./Lossless-Scaling-Linux-1.5.0-x86_64.AppImage
 ```
 
 **Kaynaktan derleme**
