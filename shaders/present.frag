@@ -47,7 +47,8 @@ void main() {
 
     // Rounded window corners are captured as black: leave them to the real window below
     vec2 edge = min(local, (pc.shownRect.zw - vUV) * size);
-    if (max(edge.x, edge.y) < 20.0 && max(rgb.r, max(rgb.g, rgb.b)) < 0.006) {
+    bool fullscreen = pc.shownRect == vec4(0.0, 0.0, 1.0, 1.0);
+    if (!fullscreen && max(edge.x, edge.y) < 20.0 && max(rgb.r, max(rgb.g, rgb.b)) < 0.006) {
         oColor = vec4(0.0);
         return;
     }

@@ -1,5 +1,6 @@
 #include "capture/display_info.hpp"
 #include "capture/mutter_screencast.hpp"
+#include "capture/window_locator.hpp"
 #include "core/config.hpp"
 #include "core/dll_loader.hpp"
 #include "engine/lsfg3_pipeline.hpp"
@@ -13,6 +14,7 @@
 
 #include <QApplication>
 #include <QEventLoop>
+#include <QImage>
 #include <QTimer>
 #include <QWidget>
 
@@ -206,6 +208,122 @@ int runTestLsfg(const std::string& dllPath) {
 
     std::cout << "[test-lsfg] PASS\n";
     return 0;
+}
+
+// Halves a picture, brings it back to full size with every scaling type and compares it with the original
+int runTestScaler(const QString& picture, const QString& outDir) {
+    using namespace ls;
+    const QImage truth = QImage(picture).convertToFormat(QImage::Format_RGBA8888);
+    if (truth.width() < 64 || truth.height() < 64) {
+        std::cerr << "[test-scaler] Cannot read " << picture.toStdString() << "\n";
+        return 1;
+    }
+    const uint32_t w = static_cast<uint32_t>(truth.width()) / 2 * 2, h = static_cast<uint32_t>(truth.height()) / 2 * 2;
+    std::vector<uint8_t> full(static_cast<size_t>(w) * h * 4), small(static_cast<size_t>(w / 2) * (h / 2) * 4);
+    for (uint32_t y = 0; y < h; ++y) std::copy_n(truth.constScanLine(static_cast<int>(y)), w * 4, &full[static_cast<size_t>(y) * w * 4]);
+    for (uint32_t y = 0; y < h / 2; ++y) {
+        for (uint32_t i = 0; i < w / 2 * 4; ++i) {
+            const size_t a = static_cast<size_t>(y) * 2 * w * 4 + i / 4 * 8 + i % 4;
+            small[static_cast<size_t>(y) * (w / 2) * 4 + i] =
+                static_cast<uint8_t>((full[a] + full[a + 4] + full[a + w * 4] + full[a + w * 4 + 4] + 2) / 4);
+        }
+    }
+
+    VulkanContext vk;
+    std::string err;
+    VulkanImage in;
+    if (!vk.init("Auto", true, false, &err) ||
+        !vk.createImage(w / 2, h / 2, VK_FORMAT_R8G8B8A8_UNORM, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, in)) {
+        std::cerr << "[test-scaler] Vulkan failed: " << err << "\n";
+        return 1;
+    }
+    vk.uploadRgba8(in, small.data(), small.size());
+    std::cout << "[test-scaler] " << vk.deviceName() << ", " << w / 2 << "x" << h / 2 << " -> " << w << "x" << h << "\n";
+
+    double bilinear = 0.0;
+    bool ok = true;
+    for (const char* type : {"Off", "LS1", "FSR", "NIS", "SGSR", "BCAS", "Anime4K", "xBR", "Sharp Bilinear", "Integer"}) {
+        Profile p;
+        p.scalingType = type;
+        ScalerPipeline scaler;
+        if (!scaler.init(vk, w, h, p, &err)) {
+            std::cerr << "[test-scaler] init failed: " << err << "\n";
+            return 1;
+        }
+        constexpr int kRuns = 25;
+        VulkanImage* out = nullptr;
+        const auto t0 = std::chrono::steady_clock::now();
+        for (int i = 0; i < kRuns; ++i) {
+            VkCommandBuffer cmd = vk.beginSingleTimeCommands();
+            out = &scaler.run(cmd, in);
+            vk.endSingleTimeCommands(cmd);
+        }
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / kRuns;
+        std::vector<uint8_t> px;
+        vk.downloadRgba8(*out, px);
+        const double diff = computeMeanL1(px, full);
+        if (p.scalingType == "Off") bilinear = diff;
+        const bool mustWin = p.scalingType == "LS1" || p.scalingType == "FSR" || p.scalingType == "NIS";
+        if (mustWin && diff > bilinear * 1.1) ok = false; // sharpening costs a little on plain gradients
+        std::cout << "[test-scaler] " << type << ": error=" << diff << " time=" << ms << "ms\n";
+        if (!outDir.isEmpty()) {
+            QImage(px.data(), static_cast<int>(w), static_cast<int>(h), static_cast<int>(w) * 4, QImage::Format_RGBA8888)
+                .save(outDir + "/" + QString(type).remove(' ') + ".png");
+        }
+    }
+    vk.destroyImage(in);
+    std::cout << "[test-scaler] " << (ok ? "PASS" : "FAIL: a scaler is worse than bilinear") << "\n";
+    return ok ? 0 : 1;
+}
+
+// A window with moving content must be found where it is, and not at all when it is not on the screen
+int runTestLocate() {
+    using namespace ls;
+    constexpr int W = 1920, H = 1080;
+    auto blank = [] {
+        CapturedFrame f;
+        f.width = W;
+        f.height = H;
+        f.rgba.assign(static_cast<size_t>(W) * H * 4, 0);
+        return f;
+    };
+    auto put = [](CapturedFrame& f, int x, int y, uint32_t v) {
+        if (x < 0 || y < 0 || x >= W || y >= H) return;
+        for (int c = 0; c < 3; ++c) f.rgba[(static_cast<size_t>(y) * W + x) * 4 + c] = static_cast<uint8_t>(v);
+    };
+    // An 800x500 window at (24, 25) of its buffer: still text-like detail on top, a picture that changes below
+    auto drawWindow = [&](CapturedFrame& f, int ox, int oy, uint32_t scene) {
+        for (int y = 0; y < 500; ++y) {
+            for (int x = 0; x < 800; ++x) {
+                uint32_t cell = static_cast<uint32_t>(x / 7) * 2654435761u ^ static_cast<uint32_t>(y / 5) * 2246822519u;
+                if (y >= 250) cell = (cell ^ scene) * 3266489917u;
+                put(f, ox + 24 + x, oy + 25 + y, 30 + ((cell >> 13) & 0x7F));
+            }
+        }
+    };
+    auto desktop = [&] {
+        CapturedFrame f = blank();
+        for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) put(f, x, y, 60 + static_cast<uint32_t>(x / 16 + y / 9) % 90);
+        return f;
+    };
+    CapturedFrame window = blank();
+    drawWindow(window, 0, 0, 0);
+    bool ok = isSmallWindow(window) && !locateWindow(window, desktop());
+    double ms = 0.0;
+    for (const auto& [x, y] : {std::pair{476, 275}, {-24, 7}, {1100, 700}, {-300, 100}}) {
+        CapturedFrame screen = desktop();
+        drawWindow(screen, x, y, 77);
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto r = locateWindow(window, screen);
+        ms = std::max(ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        ok = ok && r && r->bufferX == x && r->bufferY == y && r->x == x + 24 && r->y == y + 25 && r->width == 800 && r->height == 500;
+    }
+    CapturedFrame bars = blank(); // a fullscreen picture between black bars is not a small window
+    drawWindow(bars, 0, 0, 0);
+    const auto full = locateWindow(bars, bars);
+    ok = ok && full && full->width == W && full->height == H;
+    std::cout << "[test-locate] slowest search " << ms << " ms\n[test-locate] " << (ok ? "PASS" : "FAIL") << "\n";
+    return ok ? 0 : 1;
 }
 
 int runTestCapture() {
@@ -455,12 +573,14 @@ int main(int argc, char* argv[]) {
 
     std::string testLsfgPath;
     std::string testPresentPath;
+    QString testScalerPath, testScalerOut;
     std::string testPresentGpu;
     bool testCapture = false;
     bool testHotkeys = false;
     bool testMonitors = false;
     bool testAutoScale = false;
     bool testUpdate = false;
+    bool testLocate = false;
     int testSessionSec = 0;
     int testContentFps = 0;
     bool startMinimized = false;
@@ -472,6 +592,9 @@ int main(int argc, char* argv[]) {
         const std::string arg = argv[i];
         if (arg == "--test-lsfg" && i + 1 < argc) {
             testLsfgPath = argv[++i];
+        } else if (arg == "--test-scaler" && i + 1 < argc) {
+            testScalerPath = QString::fromUtf8(argv[++i]);
+            if (i + 1 < argc && argv[i + 1][0] != '-') testScalerOut = QString::fromUtf8(argv[++i]);
         } else if (arg == "--test-present" && i + 1 < argc) {
             testPresentPath = argv[++i];
             if (i + 1 < argc && argv[i + 1][0] != '-') {
@@ -487,6 +610,8 @@ int main(int argc, char* argv[]) {
             testAutoScale = true;
         } else if (arg == "--test-update") {
             testUpdate = true;
+        } else if (arg == "--test-locate") {
+            testLocate = true;
         } else if (arg == "--test-session") {
             testSessionSec = (i + 1 < argc && argv[i + 1][0] != '-') ? std::atoi(argv[++i]) : 3;
         } else if (arg == "--bench-content" && i + 1 < argc) {
@@ -505,8 +630,14 @@ int main(int argc, char* argv[]) {
     if (!testLsfgPath.empty()) {
         return runTestLsfg(testLsfgPath);
     }
+    if (!testScalerPath.isEmpty()) {
+        return runTestScaler(testScalerPath, testScalerOut);
+    }
     if (testAutoScale) {
         return runTestAutoScale();
+    }
+    if (testLocate) {
+        return runTestLocate();
     }
     if (testUpdate) {
         return runTestUpdate();
@@ -551,6 +682,7 @@ int main(int argc, char* argv[]) {
 
     if (!startMinimized) {
         win.show();
+        QTimer::singleShot(0, &win, &ls::MainWindow::offerGnomeHelper);
     }
     return app.exec();
 }

@@ -337,19 +337,30 @@ const std::unordered_map<std::string, Entry>& dict() {
             "Instalar o assistente de posição de janelas", "Fensterpositions-Helfer installieren", "安装窗口位置助手", "ウィンドウ位置ヘルパーをインストール", "विंडो स्थिति सहायक इंस्टॉल करें"
         }},
         {"HelperConfirm", {
-            "GNOME does not tell apps where windows are. A small GNOME extension lets frames be drawn exactly over smaller windows. Install it? It starts after you log out and back in.",
-            "GNOME, pencerelerin yerini uygulamalara bildirmez. Küçük bir GNOME eklentisi sayesinde kareler küçük pencerelerin tam üzerine çizilir. Kurulsun mu? Oturumu kapatıp açtıktan sonra çalışır.",
-            "GNOME n'indique pas aux applications où sont les fenêtres. Une petite extension GNOME permet de dessiner les images exactement sur les petites fenêtres. L'installer ? Elle démarre après une reconnexion.",
-            "GNOME no indica a las aplicaciones dónde están las ventanas. Una pequeña extensión de GNOME permite dibujar los fotogramas justo sobre las ventanas pequeñas. ¿Instalarla? Se activa al volver a iniciar sesión.",
-            "O GNOME não informa aos aplicativos onde estão as janelas. Uma pequena extensão do GNOME permite desenhar os quadros exatamente sobre janelas menores. Instalar? Ela inicia após sair e entrar novamente na sessão.",
-            "GNOME teilt Apps nicht mit, wo Fenster liegen. Mit einer kleinen GNOME-Erweiterung werden Bilder genau über kleineren Fenstern gezeichnet. Installieren? Sie startet nach dem Ab- und Anmelden.",
-            "GNOME 不会告知应用窗口的位置。安装一个小型 GNOME 扩展后，帧可以准确绘制在较小的窗口上。要安装吗？注销并重新登录后生效。",
-            "GNOME はウィンドウの位置をアプリに知らせません。小さな GNOME 拡張機能を使うと、小さいウィンドウの上に正確にフレームを描画できます。インストールしますか？再ログイン後に有効になります。",
-            "GNOME ऐप्स को विंडो की स्थिति नहीं बताता। एक छोटा GNOME एक्सटेंशन फ़्रेम को छोटी विंडो के ठीक ऊपर दिखाता है। इंस्टॉल करें? यह लॉग आउट करके दोबारा लॉग इन करने पर शुरू होगा।"
+            "GNOME does not tell apps where windows are. A small GNOME extension lets frames be drawn exactly over smaller windows and keeps their menus visible. Install it? It starts after you log out and back in.",
+            "GNOME, pencerelerin yerini uygulamalara bildirmez. Küçük bir GNOME eklentisi sayesinde kareler küçük pencerelerin tam üzerine çizilir ve menüler görünür kalır. Kurulsun mu? Oturumu kapatıp açtıktan sonra çalışır.",
+            "GNOME n'indique pas aux applications où sont les fenêtres. Une petite extension GNOME permet de dessiner les images exactement sur les petites fenêtres et garde leurs menus visibles. L'installer ? Elle démarre après une reconnexion.",
+            "GNOME no indica a las aplicaciones dónde están las ventanas. Una pequeña extensión de GNOME permite dibujar los fotogramas justo sobre las ventanas pequeñas y mantiene visibles sus menús. ¿Instalarla? Se activa al volver a iniciar sesión.",
+            "O GNOME não informa aos aplicativos onde estão as janelas. Uma pequena extensão do GNOME permite desenhar os quadros exatamente sobre janelas menores e mantém os menus visíveis. Instalar? Ela inicia após sair e entrar novamente na sessão.",
+            "GNOME teilt Apps nicht mit, wo Fenster liegen. Mit einer kleinen GNOME-Erweiterung werden Bilder genau über kleineren Fenstern gezeichnet, und Menüs bleiben sichtbar. Installieren? Sie startet nach dem Ab- und Anmelden.",
+            "GNOME 不会告知应用窗口的位置。安装一个小型 GNOME 扩展后，帧可以准确绘制在较小的窗口上，菜单也保持可见。要安装吗？注销并重新登录后生效。",
+            "GNOME はウィンドウの位置をアプリに知らせません。小さな GNOME 拡張機能を使うと、小さいウィンドウの上に正確にフレームを描画でき、メニューも隠れません。インストールしますか？再ログイン後に有効になります。",
+            "GNOME ऐप्स को विंडो की स्थिति नहीं बताता। एक छोटा GNOME एक्सटेंशन फ़्रेम को छोटी विंडो के ठीक ऊपर दिखाता है और मेनू दिखते रहते हैं। इंस्टॉल करें? यह लॉग आउट करके दोबारा लॉग इन करने पर शुरू होगा।"
         }},
         {"HelperRelogin", {
             "Log out and back in to start the window helper", "Pencere yardımcısı için oturumu kapatıp açın", "Reconnectez-vous pour activer l'assistant", "Vuelva a iniciar sesión para activar el asistente",
             "Entre novamente na sessão para ativar o assistente", "Für den Fensterhelfer neu anmelden", "注销并重新登录以启用窗口助手", "再ログインするとヘルパーが有効になります", "सहायक शुरू करने के लिए दोबारा लॉग इन करें"
+        }},
+        {"WindowNotFound", {
+            "Could not find where the window is on the screen. Try again, or install the window position helper.",
+            "Pencerenin ekrandaki yeri bulunamadı. Yeniden deneyin ya da pencere konumu yardımcısını kurun.",
+            "Impossible de trouver la fenêtre à l'écran. Réessayez ou installez l'assistant de position des fenêtres.",
+            "No se encontró la ventana en la pantalla. Inténtelo de nuevo o instale el asistente de posición de ventanas.",
+            "Não foi possível encontrar a janela na tela. Tente novamente ou instale o assistente de posição de janelas.",
+            "Das Fenster wurde auf dem Bildschirm nicht gefunden. Erneut versuchen oder den Fensterpositions-Helfer installieren.",
+            "找不到窗口在屏幕上的位置。请重试，或安装窗口位置助手。",
+            "画面上のウィンドウの位置が見つかりません。もう一度試すか、ウィンドウ位置ヘルパーをインストールしてください。",
+            "स्क्रीन पर विंडो की जगह नहीं मिली। फिर कोशिश करें या विंडो स्थिति सहायक इंस्टॉल करें।"
         }},
         {"HelperFailed", {
             "Could not install the window helper", "Pencere yardımcısı kurulamadı", "Impossible d'installer l'assistant", "No se pudo instalar el asistente",

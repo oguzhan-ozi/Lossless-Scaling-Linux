@@ -19,7 +19,7 @@ Windows arayüzünden esinlenen modern Fluent tasarıma sahip, yerel Linux C++20
 - **Hazır Profiller:** **Default**, **Film (24 FPS)**, **Video (YouTube)** ve **Oyun (Performans)** profilleriyle sinema, web videosu ve düşük gecikmeli oyun için hazır gelir.
 - **Elastik PLL & FIFO Zamanlama:** 2-slotlu FIFO kuyruğu, sürekli elastik PLL ve standart kadans kilidi (`23.976 / 24 / 25 / 30 / 60 / 120 Hz`) ile akıcı kare hızı.
 - **Düşük Gecikmeli Yakalama:** GNOME Mutter üzerinde doğrudan Vulkan staging ring'e yazan PipeWire yakalama; XDG Portal ve X11 yedek desteği.
-- **Dahili Ölçekleyiciler:** LS1, FSR, NIS, SGSR, BCAS, Anime4K, Nearest, Integer ve 1:1 bypass (`Kapalı`).
+- **Dahili Ölçekleyiciler:** LS1, FSR, NIS, SGSR, BCAS, Anime4K, xBR, Nearest, Integer ve 1:1 bypass (`Kapalı`).
 - **9 Arayüz Dili:** Türkçe, İngilizce, Fransızca, İspanyolca, Portekizce, Almanca, Çince, Japonca ve Hintçe.
 - **Masaüstü Entegrasyonu:** Sistem tepsisi, başlangıçta çalıştırma, Koyu/Açık tema ve `.deb`, `.rpm`, `AppImage` paketleri.
 
@@ -30,20 +30,20 @@ Paketleri [Releases](https://github.com/oguzhan-ozi/Lossless-Scaling-Linux/relea
 **Debian / Ubuntu / Mint**
 
 ```bash
-sudo apt install ./lossless-scaling-linux_1.5.2_amd64.deb
+sudo apt install ./lossless-scaling-linux_1.5.3_amd64.deb
 ```
 
 **Fedora / openSUSE / RHEL**
 
 ```bash
-sudo dnf install ./lossless-scaling-linux-1.5.2-1.x86_64.rpm
+sudo dnf install ./lossless-scaling-linux-1.5.3-1.x86_64.rpm
 ```
 
 **AppImage**
 
 ```bash
-chmod +x Lossless-Scaling-Linux-1.5.2-x86_64.AppImage
-./Lossless-Scaling-Linux-1.5.2-x86_64.AppImage
+chmod +x Lossless-Scaling-Linux-1.5.3-x86_64.AppImage
+./Lossless-Scaling-Linux-1.5.3-x86_64.AppImage
 ```
 
 **Kaynaktan derleme**

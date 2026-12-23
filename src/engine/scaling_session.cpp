@@ -3,7 +3,9 @@
 #include "capture/display_info.hpp"
 #include "capture/mutter_screencast.hpp"
 #include "capture/portal_screencast.hpp"
+#include "capture/window_locator.hpp"
 #include "capture/x11_capture.hpp"
+#include "core/i18n.hpp"
 
 #include <sys/prctl.h>
 #include <pthread.h>
@@ -17,6 +19,7 @@
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QMetaObject>
 
 namespace ls {
 
@@ -81,6 +84,12 @@ bool ScalingSession::start(const AppConfig& cfg, const Profile& profile, std::st
         }
     }
 
+    if (dynamic_cast<MutterScreenCast*>(m_capture.get()) && !m_tracker.active()) {
+        m_screen = std::make_unique<MutterScreenCast>();
+        std::string ignored; // without it the image is drawn as captured
+        if (!m_screen->start(false, DisplayInfo::pickTargetMonitor(monConn).connector, false, 0, &ignored)) m_screen.reset();
+    }
+
     m_running.store(true);
     m_thread = std::thread(&ScalingSession::renderLoop, this);
     return true;
@@ -101,6 +110,7 @@ void ScalingSession::stop() {
         m_capture->stop();
         m_capture.reset();
     }
+    m_screen.reset();
 }
 
 void ScalingSession::renderLoop() {
@@ -140,6 +150,36 @@ void ScalingSession::renderLoop() {
             if (cx >= m.x && cx < m.x + m.width / m.scale && cy >= m.y && cy < m.y + m.height / m.scale) mon = m;
         }
     }
+    // Without the GNOME helper: look for the window in a picture of the monitor, before the overlay covers it.
+    // shortcut: a window that moves later is not followed; the helper does that.
+    std::optional<LocatedWindow> located;
+    if (m_screen) {
+        CapturedFrame screen;
+        uint64_t screenSeq = 0;
+        const auto until = Clock::now() + std::chrono::milliseconds(1200);
+        auto matched = [&] { return located && located->match >= 0.97f; }; // less: the two pictures are from different moments
+        bool fresh = true;
+        while (m_running.load() && !matched() && Clock::now() < until && m_screen->isRunning()) {
+            fresh |= m_screen->acquireLatestFrame(screen, screenSeq);
+            fresh |= m_capture->acquireLatestFrame(frame, lastSeq);
+            if (fresh && !screen.rgba.empty()) {
+                const auto found = locateWindow(frame, screen);
+                if (found && (!located || found->match > located->match)) located = found;
+                fresh = false;
+            }
+            if (!matched()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        QMetaObject::invokeMethod(this, [this, done = m_screen.get()] { // its D-Bus side belongs to the main thread
+            if (m_screen.get() == done) m_screen.reset();
+        }, Qt::QueuedConnection);
+        if (!m_running.load()) return;
+        if (!located && isSmallWindow(frame)) { // rather nothing than a second copy of the window in the corner
+            m_running.store(false);
+            emit sessionStopped(I18n::tr("WindowNotFound"));
+            return;
+        }
+    }
+
     std::string err;
     if (!m_vk.init(m_profile.preferredGpu.toStdString(), m_appCfg.allowFp16, true, &err)) {
         m_running.store(false);
@@ -453,26 +493,45 @@ void ScalingSession::renderLoop() {
 
     // Draws the window where it really is, so that clicks land on what is shown. Mutter's image is as large as the
     // monitor with the window in its top left corner, so this only fits while the scaler keeps the size 1:1.
-    uint32_t placementRevision = 0;
-    bool placedInWindow = false;
-    auto updatePlacement = [&]() -> bool {
-        if (!m_tracker.active()) return false;
-        const WindowPlacement p = m_tracker.placement();
-        const bool sameSize = curW == static_cast<uint32_t>(mon.width) && curH == static_cast<uint32_t>(mon.height) &&
-                              m_profile.cropLeft == 0 && m_profile.cropTop == 0 &&
-                              m_profile.cropRight == 0 && m_profile.cropBottom == 0 &&
-                              (m_profile.scalingType == "Off" || m_profile.scalingMode != "Custom");
-        if (p.revision == placementRevision && sameSize == placedInWindow) return false;
-        placementRevision = p.revision;
-        placedInWindow = sameSize;
-        if (!p.visible) {
-            m_overlay.setPlacement({0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f});
-        } else if (!sameSize) {
+    // With a custom factor just the window is enlarged, in the middle of the monitor.
+    auto place = [&](const LocatedWindow& p) {
+        const bool monitorSized = curW == static_cast<uint32_t>(mon.width) && curH == static_cast<uint32_t>(mon.height) &&
+                                  m_profile.cropLeft == 0 && m_profile.cropTop == 0 &&
+                                  m_profile.cropRight == 0 && m_profile.cropBottom == 0;
+        const bool enlarge = m_profile.scalingType != "Off" && m_profile.scalingMode == "Custom";
+        Profile scaled = m_profile;
+        if (monitorSized && enlarge) {
+            scaled.cropLeft = std::max(0, p.x - p.bufferX);
+            scaled.cropTop = std::max(0, p.y - p.bufferY);
+            scaled.cropRight = std::max(0, mon.width - scaled.cropLeft - p.width);
+            scaled.cropBottom = std::max(0, mon.height - scaled.cropTop - p.height);
+        }
+        m_scaler.updateProfile(scaled);
+        if (!monitorSized || enlarge) {
             m_overlay.setPlacement({0.0f, 0.0f}, {0.0f, 0.0f, 1.0f, 1.0f});
         } else {
-            auto u = [&](int x) { return static_cast<float>(std::round((x - mon.x) * mon.scale) / mon.width); };
-            auto v = [&](int y) { return static_cast<float>(std::round((y - mon.y) * mon.scale) / mon.height); };
+            auto u = [&](int x) { return static_cast<float>(x) / mon.width; };
+            auto v = [&](int y) { return static_cast<float>(y) / mon.height; };
             m_overlay.setPlacement({u(p.bufferX), v(p.bufferY)}, {u(p.x), v(p.y), u(p.x + p.width), v(p.y + p.height)});
+        }
+    };
+    uint32_t placementRevision = 0;
+    uint32_t placedW = 0, placedH = 0;
+    auto updatePlacement = [&]() -> bool {
+        const WindowPlacement p = m_tracker.placement();
+        const bool resized = placedW != curW || placedH != curH;
+        if (!(m_tracker.active() || located) || (p.revision == placementRevision && !resized)) return false;
+        placementRevision = p.revision;
+        placedW = curW;
+        placedH = curH;
+        if (located) {
+            place(*located);
+        } else if (!p.visible) {
+            m_overlay.setPlacement({0.0f, 0.0f}, {0.0f, 0.0f, 0.0f, 0.0f});
+        } else {
+            auto px = [&](int v, int origin) { return static_cast<int>(std::lround((v - origin) * mon.scale)); };
+            const int x = px(p.x, mon.x), y = px(p.y, mon.y);
+            place({px(p.bufferX, mon.x), px(p.bufferY, mon.y), x, y, px(p.x + p.width, mon.x) - x, px(p.y + p.height, mon.y) - y, 1.0f});
         }
         return true;
     };
@@ -535,9 +594,9 @@ void ScalingSession::renderLoop() {
             }
             if (useFg && interpolate && m_lsfg3.initialized()) {
                 VulkanImage& gen = m_lsfg3.generateFrame(cmd, tVal);
-                return canBypassScaler ? gen : m_scaler.run(cmd, gen, capFps, outFps);
+                return canBypassScaler ? gen : m_scaler.run(cmd, gen);
             }
-            return canBypassScaler ? rawInputImg : m_scaler.run(cmd, rawInputImg, capFps, outFps);
+            return canBypassScaler ? rawInputImg : m_scaler.run(cmd, rawInputImg);
         });
         ++outCount;
         const auto pNow = Clock::now();

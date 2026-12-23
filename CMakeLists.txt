@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(lossless-scaling-linux VERSION 1.5.2 LANGUAGES CXX)
+project(lossless-scaling-linux VERSION 1.5.3 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,7 +27,7 @@ file(MAKE_DIRECTORY "${SHADER_BIN_DIR}")
 
 set(SHADER_SOURCES
     "${SHADER_SRC_DIR}/scaler.comp"
-    "${SHADER_SRC_DIR}/fps_hud.comp"
+    "${SHADER_SRC_DIR}/sharpen.comp"
     "${SHADER_SRC_DIR}/present.vert"
     "${SHADER_SRC_DIR}/present.frag"
 )
@@ -51,7 +51,7 @@ add_custom_target(compile_shaders DEPENDS ${SHADER_SPVS})
 file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/shaders.qrc"
 "<RCC>\n  <qresource prefix=\"/shaders\">\n"
 "    <file alias=\"scaler.comp.spv\">${SHADER_BIN_DIR}/scaler.comp.spv</file>\n"
-"    <file alias=\"fps_hud.comp.spv\">${SHADER_BIN_DIR}/fps_hud.comp.spv</file>\n"
+"    <file alias=\"sharpen.comp.spv\">${SHADER_BIN_DIR}/sharpen.comp.spv</file>\n"
 "    <file alias=\"present.vert.spv\">${SHADER_BIN_DIR}/present.vert.spv</file>\n"
 "    <file alias=\"present.frag.spv\">${SHADER_BIN_DIR}/present.frag.spv</file>\n"
 "  </qresource>\n</RCC>\n"
@@ -69,6 +69,7 @@ set(SOURCES
     src/engine/overlay_window.cpp
     src/engine/scaling_session.cpp
     src/capture/session_closed_relay.hpp
+    src/capture/window_locator.cpp
     src/capture/window_tracker.cpp
     src/capture/mutter_screencast.cpp
     src/capture/portal_screencast.cpp
@@ -121,6 +122,7 @@ install(FILES data/icons/256x256/apps/lossless-scaling-linux.png
         DESTINATION share/icons/hicolor/256x256/apps)
 install(FILES data/icons/scalable/apps/lossless-scaling-linux.svg
         DESTINATION share/icons/hicolor/scalable/apps)
+install(FILES shaders/LICENSES.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/lossless-scaling-linux)
 install(FILES data/io.github.oguzhan_ozi.LosslessScalingLinux.metainfo.xml
         DESTINATION share/metainfo)
 

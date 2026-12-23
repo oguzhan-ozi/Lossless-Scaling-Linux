@@ -9,13 +9,6 @@
 
 namespace ls {
 
-struct ScalerOutputParams {
-    uint32_t outW = 1920;
-    uint32_t outH = 1080;
-    int capturedFps = 0;
-    int outputFps = 0;
-};
-
 class ScalerPipeline {
 public:
     ScalerPipeline() = default;
@@ -26,8 +19,8 @@ public:
 
     void updateProfile(const Profile& profile) { m_profile = profile; }
 
-    // Runs upscaler (and optional FPS HUD) into m_outputImg, leaving it in VK_IMAGE_LAYOUT_GENERAL.
-    VulkanImage& run(VkCommandBuffer cmd, const VulkanImage& inputImg, int capturedFps, int outputFps);
+    // Runs the upscaler (and the sharpening pass of types that have one) into m_outputImg, leaving it in VK_IMAGE_LAYOUT_GENERAL.
+    VulkanImage& run(VkCommandBuffer cmd, const VulkanImage& inputImg);
 
 private:
     struct alignas(16) ScalerPush {
@@ -42,14 +35,8 @@ private:
         int32_t flags;
     };
 
-    struct alignas(16) HudPush {
-        int32_t capturedFps;
-        int32_t outputFps;
-        int32_t scale;
-        int32_t pad;
-    };
-
     static std::vector<uint8_t> loadQrcSpv(const char* path);
+    void writeSet(VkDescriptorSet set, const VulkanImage& in, const VulkanImage& out);
     static int scalingTypeToId(const QString& type);
     static int anime4kSizeToId(const QString& sz);
 
@@ -64,17 +51,16 @@ private:
     VkPipelineLayout m_scalePipeLayout = VK_NULL_HANDLE;
     VkPipeline m_scalePipeline = VK_NULL_HANDLE;
 
-    VkDescriptorSetLayout m_hudDsl = VK_NULL_HANDLE;
-    VkPipelineLayout m_hudPipeLayout = VK_NULL_HANDLE;
-    VkPipeline m_hudPipeline = VK_NULL_HANDLE;
+    VkPipeline m_sharpenPipeline = VK_NULL_HANDLE; // same layout as the scaler
 
     static constexpr uint32_t kDescRing = 4;
     VkDescriptorPool m_descPool = VK_NULL_HANDLE;
     VkDescriptorSet m_scaleSets[kDescRing]{};
-    VkDescriptorSet m_hudSets[kDescRing]{};
+    VkDescriptorSet m_sharpenSets[kDescRing]{};
     uint32_t m_ringIdx = 0;
 
     VulkanImage m_outputImgs[kDescRing]{};
+    VulkanImage m_scaledImg{}; // between the two passes
     bool m_initialized = false;
 };
 

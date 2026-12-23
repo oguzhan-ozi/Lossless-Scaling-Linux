@@ -30,6 +30,7 @@ public:
     void startCountdownOrStop();
     void toggleScalingImmediate();
     void showPage(int pageIdx);
+    void offerGnomeHelper();
     void applyLanguageOverride(const QString& lang);
 
 protected:
@@ -80,6 +81,7 @@ private:
     QLabel* m_updateLabel = nullptr;
     QLabel* m_helperLabel = nullptr;
     GnomeHelper::State m_helperState = GnomeHelper::State::NotNeeded;
+    bool m_helperHinted = false;
     QString m_updateVersion;
 
     QStackedWidget* m_stack = nullptr;

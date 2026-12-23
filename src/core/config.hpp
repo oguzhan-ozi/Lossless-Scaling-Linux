@@ -82,6 +82,7 @@ struct AppConfig {
     bool startAtStartup = false;
     bool startMinimized = false;
     bool checkUpdates = true;
+    bool helperOffered = false;      // the GNOME helper is offered in a dialog once, later only as a link
     QString notifiedVersion;         // last new version announced, so each one is announced once
     bool presetsSeeded = false;
     int selectedProfileIndex = 0;

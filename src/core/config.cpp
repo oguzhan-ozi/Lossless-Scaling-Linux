@@ -188,6 +188,7 @@ AppConfig ConfigManager::load() {
             cfg.closeToTray = o.value("closeToTray").toBool(true);
             cfg.startAtStartup = o.value("startAtStartup").toBool(false);
             cfg.startMinimized = o.value("startMinimized").toBool(false);
+            cfg.helperOffered = o.value("helperOffered").toBool(false);
             cfg.checkUpdates = o.value("checkUpdates").toBool(true);
             cfg.notifiedVersion = o.value("notifiedVersion").toString();
             cfg.presetsSeeded = o.value("presetsSeeded").toBool(false);
@@ -312,6 +313,7 @@ bool ConfigManager::save(const AppConfig& cfg) {
     o["closeToTray"] = cfg.closeToTray;
     o["startAtStartup"] = cfg.startAtStartup;
     o["startMinimized"] = cfg.startMinimized;
+    o["helperOffered"] = cfg.helperOffered;
     o["checkUpdates"] = cfg.checkUpdates;
     o["notifiedVersion"] = cfg.notifiedVersion;
     o["presetsSeeded"] = cfg.presetsSeeded;

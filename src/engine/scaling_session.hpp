@@ -40,6 +40,7 @@ private:
     DllShaders m_dll;
 
     std::unique_ptr<CaptureBackend> m_capture;
+    std::unique_ptr<CaptureBackend> m_screen; // the whole monitor, only until the window is found in it
     VulkanContext m_vk;
     Lsfg3Pipeline m_lsfg3;
     ScalerPipeline m_scaler;

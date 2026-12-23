@@ -392,11 +392,12 @@ void MainWindow::onConfigChanged(const AppConfig& newCfg) {
     const bool dllChanged = (newCfg.dllPath != m_cfg.dllPath);
     const bool startupChanged = (newCfg.startAtStartup != m_cfg.startAtStartup);
 
-    // The settings page holds a copy from startup; these three are changed elsewhere since
+    // The settings page holds a copy from startup; these are changed elsewhere since
     AppConfig merged = newCfg;
     merged.profiles = m_cfg.profiles;
     merged.selectedProfileIndex = m_cfg.selectedProfileIndex;
     merged.notifiedVersion = m_cfg.notifiedVersion;
+    merged.helperOffered = m_cfg.helperOffered;
     m_cfg = merged;
     ConfigManager::save(m_cfg);
 
@@ -493,6 +494,13 @@ void MainWindow::notifyProblem(const QString& text) {
     if (!isActiveWindow()) sendNotification(text);
 }
 
+void MainWindow::offerGnomeHelper() {
+    if (m_helperState != GnomeHelper::State::Missing || m_cfg.helperOffered) return;
+    m_cfg.helperOffered = true;
+    ConfigManager::save(m_cfg);
+    installGnomeHelper();
+}
+
 void MainWindow::installGnomeHelper() {
     if (QMessageBox::question(this, I18n::tr("HelperInstall"), I18n::tr("HelperConfirm")) != QMessageBox::Yes) return;
     if (!GnomeHelper::install()) {
@@ -501,6 +509,7 @@ void MainWindow::installGnomeHelper() {
     }
     m_helperState = GnomeHelper::State::NeedsRelogin;
     retranslateUi();
+    QMessageBox::information(this, windowTitle(), I18n::tr("HelperRelogin"));
 }
 
 void MainWindow::checkForUpdate() {
@@ -588,6 +597,10 @@ void MainWindow::startScalingSession() {
     m_scaleBtn->setText(I18n::tr("Unscale"));
     m_scaleBtn->style()->polish(m_scaleBtn);
     m_statusLabel->setText(I18n::tr("StatusScaling").arg(prof.fgType, m_cfg.scaleHotkey));
+    if (!m_helperHinted && (m_helperState == GnomeHelper::State::Missing || m_helperState == GnomeHelper::State::NeedsRelogin)) {
+        m_helperHinted = true; // once per run: without the helper, menus stay hidden and moved windows are not followed
+        sendNotification(I18n::tr(m_helperState == GnomeHelper::State::Missing ? "HelperInstall" : "HelperRelogin"));
+    }
 }
 
 void MainWindow::stopScalingSession() {

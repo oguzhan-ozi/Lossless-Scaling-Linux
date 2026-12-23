@@ -19,7 +19,7 @@ Native Linux C++20 / Qt6 / Vulkan frame generation and upscaling client with a W
 - **Built-in Preset Profiles:** comes ready with **Default**, **Film (24 FPS)**, **Video (YouTube)**, and **Oyun (Performans / Gaming)** profiles tailored for cinema, web video, and low-latency gaming.
 - **Smooth Elastic PLL & FIFO Pacing:** unified 2-slot FIFO queue + continuous elastic PLL with standard-cadence soft locking (`23.976 / 24 / 25 / 30 / 60 / 120 Hz`) and `queueTarget` tuning.
 - **Low-Overhead Capture:** zero-double-copy PipeWire direct Vulkan staging ring on GNOME Mutter (`org.gnome.Mutter.ScreenCast`), with XDG Portal and X11 fallback.
-- **Built-in Upscalers:** LS1, FSR, NIS, SGSR, BCAS, Anime4K, Nearest, and Integer scaling alongside `Off` (1:1 bypass).
+- **Built-in Upscalers:** LS1, FSR, NIS, SGSR, BCAS, Anime4K, xBR, Nearest, and Integer scaling alongside `Off` (1:1 bypass).
 - **9 Interface Languages:** English, Turkish, French, Spanish, Portuguese, German, Chinese, Japanese, and Hindi (follows system language or selectable in Settings).
 - **Desktop Integration:** system tray support, start at login, Fluent Dark & Light themes, and `.deb`, `.rpm`, and `AppImage` packages.
 
@@ -30,20 +30,20 @@ Download the packages from the [Releases](https://github.com/oguzhan-ozi/Lossles
 **Debian / Ubuntu / Mint**
 
 ```bash
-sudo apt install ./lossless-scaling-linux_1.5.2_amd64.deb
+sudo apt install ./lossless-scaling-linux_1.5.3_amd64.deb
 ```
 
 **Fedora / openSUSE / RHEL**
 
 ```bash
-sudo dnf install ./lossless-scaling-linux-1.5.2-1.x86_64.rpm
+sudo dnf install ./lossless-scaling-linux-1.5.3-1.x86_64.rpm
 ```
 
 **AppImage**
 
 ```bash
-chmod +x Lossless-Scaling-Linux-1.5.2-x86_64.AppImage
-./Lossless-Scaling-Linux-1.5.2-x86_64.AppImage
+chmod +x Lossless-Scaling-Linux-1.5.3-x86_64.AppImage
+./Lossless-Scaling-Linux-1.5.3-x86_64.AppImage
 ```
 
 **Build from source**
