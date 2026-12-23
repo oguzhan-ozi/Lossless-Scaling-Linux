@@ -8,7 +8,11 @@ namespace ls {
 bool FluentTheme::isDark(const QString& themeSetting) {
     if (themeSetting == "Light") return false;
     if (themeSetting == "Dark") return true;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
     return QGuiApplication::styleHints()->colorScheme() != Qt::ColorScheme::Light;
+#else
+    return true; // Qt 6.4 (Ubuntu 24.04) cannot report the system theme
+#endif
 }
 
 void FluentTheme::apply(QApplication& app, const QString& themeSetting) {
